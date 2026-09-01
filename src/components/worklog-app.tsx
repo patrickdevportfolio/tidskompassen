@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArchiveRestore, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download,
+  ArchiveRestore, Brain, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download,
   FileText, LayoutDashboard, LogOut, Mic, Pencil, Plus, Settings2, Sparkles, Square, Trash2, Upload,
 } from "lucide-react";
-import { defaultProjects, type InterpretedEntry, type Project, type WorkEntry } from "@/lib/types";
+import { defaultProjects, type InterpretedEntry, type LearningExample, type Project, type WorkEntry } from "@/lib/types";
 
 const ENTRY_KEY = "tidskompassen.entries.v1";
 const PROJECT_KEY = "tidskompassen.projects.v1";
+const LEARNING_KEY = "tidskompassen.learning.v1";
 type Tab = "overview" | "history" | "projects";
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
@@ -20,6 +21,19 @@ const monthLabel = (value: string) => {
 const dayLabel = (value: string) => new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${value}T12:00:00`));
 const round = (value: number) => Math.round(value * 10) / 10;
 const uid = () => crypto.randomUUID();
+const normalizedWords = (text: string) => new Set(text.toLocaleLowerCase("sv-SE").split(/[^a-zåäö0-9]+/).filter((word) => word.length > 2));
+
+function learnedProject(text: string, examples: LearningExample[]) {
+  const words = normalizedWords(text);
+  let best: { projectId: string; score: number } | null = null;
+  for (const example of examples) {
+    const exampleWords = normalizedWords(example.text);
+    const shared = [...words].filter((word) => exampleWords.has(word)).length;
+    const score = shared / Math.max(words.size, exampleWords.size, 1);
+    if (shared >= 2 && score >= 0.6 && (!best || score > best.score)) best = { projectId: example.projectId, score };
+  }
+  return best?.projectId;
+}
 
 type SpeechRecognitionEventLike = { results: ArrayLike<{ 0: { transcript: string } }> };
 type SpeechRecognitionLike = {
@@ -32,6 +46,7 @@ type SpeechRecognitionLike = {
 export function WorklogApp() {
   const [entries, setEntries] = useState<WorkEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>(defaultProjects);
+  const [learningExamples, setLearningExamples] = useState<LearningExample[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const [selectedMonth, setSelectedMonth] = useState(monthKey());
@@ -48,16 +63,20 @@ export function WorklogApp() {
   useEffect(() => {
     let savedEntries: WorkEntry[] | null = null;
     let savedProjects: Project[] | null = null;
+    let savedLearning: LearningExample[] | null = null;
     let loadError = false;
     try {
       const entryText = localStorage.getItem(ENTRY_KEY);
       const projectText = localStorage.getItem(PROJECT_KEY);
+      const learningText = localStorage.getItem(LEARNING_KEY);
       if (entryText) savedEntries = JSON.parse(entryText);
       if (projectText) savedProjects = JSON.parse(projectText);
+      if (learningText) savedLearning = JSON.parse(learningText);
     } catch { loadError = true; }
     queueMicrotask(() => {
       if (savedEntries) setEntries(savedEntries);
       if (savedProjects) setProjects(savedProjects);
+      if (savedLearning) setLearningExamples(savedLearning);
       if (loadError) setNotice("Kunde inte läsa sparad lokal data.");
       setLoaded(true);
     });
@@ -65,6 +84,7 @@ export function WorklogApp() {
 
   useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
+  useEffect(() => { if (loaded) localStorage.setItem(LEARNING_KEY, JSON.stringify(learningExamples)); }, [learningExamples, loaded]);
 
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
@@ -94,7 +114,11 @@ export function WorklogApp() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Tolkningen misslyckades.");
-      setPreview(data.entries.map((entry: Omit<InterpretedEntry, "date">) => ({ ...entry, date: data.date })));
+      setPreview(data.entries.map((entry: Omit<InterpretedEntry, "date">) => ({
+        ...entry,
+        projectId: learnedProject(entry.description, learningExamples) || entry.projectId,
+        date: data.date,
+      })));
     } catch (error) { setNotice(error instanceof Error ? error.message : "Tolkningen misslyckades."); }
     finally { setBusy(false); }
   }
@@ -112,7 +136,7 @@ export function WorklogApp() {
   }
 
   function savePreview() {
-    if (!preview || preview.some((entry) => !entry.description.trim() || entry.hours <= 0)) {
+    if (!preview || preview.length === 0 || preview.some((entry) => !entry.description.trim() || entry.hours <= 0)) {
       setNotice("Fyll i beskrivning och ett positivt antal timmar."); return;
     }
     if (editingId && preview.length === 1) {
@@ -120,8 +144,20 @@ export function WorklogApp() {
     } else {
       setEntries((current) => [...current, ...preview.map((entry) => ({ ...entry, id: uid() }))]);
     }
+    setLearningExamples((current) => {
+      const confirmedAt = new Date().toISOString();
+      const next = [...current];
+      for (const item of preview) {
+        const normalized = item.description.trim().toLocaleLowerCase("sv-SE");
+        const existing = next.findIndex((example) => example.text.trim().toLocaleLowerCase("sv-SE") === normalized);
+        const example = { id: existing >= 0 ? next[existing].id : uid(), text: item.description.trim(), projectId: item.projectId, confirmedAt };
+        if (existing >= 0) next.splice(existing, 1);
+        next.unshift(example);
+      }
+      return next.slice(0, 100);
+    });
     setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput("");
-    setNotice("Sparat lokalt i den här webbläsaren.");
+    setNotice("Bekräftat och sparat. Tidskompassen lär sig av ditt val till nästa gång.");
   }
 
   function startVoice() {
@@ -136,7 +172,7 @@ export function WorklogApp() {
   }
 
   function exportBackup() {
-    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), entries, projects }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), entries, projects, learningExamples }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `worklog-backup-${todayIso()}.json`; link.click(); URL.revokeObjectURL(url);
   }
 
@@ -146,6 +182,7 @@ export function WorklogApp() {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data.entries) || !Array.isArray(data.projects)) throw new Error();
       setEntries(data.entries); setProjects(data.projects); setNotice("Backup importerad.");
+      if (Array.isArray(data.learningExamples)) setLearningExamples(data.learningExamples);
     } catch { setNotice("Filen är inte en giltig Tidskompassen-backup."); }
   }
 
@@ -234,7 +271,7 @@ export function WorklogApp() {
           </>}
 
           {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
-          {tab === "projects" && <Projects projects={projects} onChange={setProjects} onExport={exportBackup} onImport={() => importRef.current?.click()} />}
+          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} onChange={setProjects} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExport={exportBackup} onImport={() => importRef.current?.click()} />}
         </div>
       </main>
 
@@ -270,7 +307,27 @@ function StatBar({ item }: { item: Project & { hours: number; share: number } })
 function PreviewCard({ entries, projects, editing, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
   const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
   const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
-  return <section className="mt-7 animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7"><div className="flex items-center justify-between"><div><p className="text-sm font-medium text-[#176f4c]">Kontrollera innan du sparar</p><h2 className="mt-1 text-xl font-semibold">{editing ? "Redigera post" : "AI:n har tolkat detta"}</h2></div><span className="rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span></div><div className="mt-5 space-y-4">{entries.map((entry, index) => <div key={index} className="grid gap-3 rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_1fr_90px_auto]"><input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" /><select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select><input aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" /><button onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button><input aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm sm:col-span-4" /></div>)}</div><div className="mt-5 flex justify-end gap-3"><button onClick={onCancel} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#66746d]">Avbryt</button><button onClick={onSave} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white"><Check size={17} /> Spara</button></div></section>;
+  return <section className="mt-7 animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
+    <div className="flex items-start justify-between gap-4">
+      <div>
+        <p className="flex items-center gap-2 text-sm font-medium text-[#176f4c]"><Brain size={16} /> Kontrollera och lär Tidskompassen</p>
+        <h2 className="mt-1 text-2xl font-semibold tracking-[-.025em]">Stämmer det här?</h2>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. Först när du bekräftar sparas posten och ditt val blir ett lokalt exempel till nästa gång.</p>
+      </div>
+      <span className="shrink-0 rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>
+    </div>
+    <div className="mt-5 space-y-4">{entries.map((entry, index) => <div key={index} className="grid gap-3 rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_1fr_90px_auto]">
+      <input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
+      <select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
+      <input aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
+      <button onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button>
+      <input aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm sm:col-span-4" />
+    </div>)}</div>
+    <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+      <span className="text-xs text-[#66746d]">{editing ? "Din ändring ersätter den tidigare posten efter bekräftelse." : "Inget sparas utan din bekräftelse."}</span>
+      <div className="flex gap-3"><button onClick={onCancel} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#66746d]">Avbryt</button><button onClick={onSave} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white"><Check size={17} /> Ja, bekräfta</button></div>
+    </div>
+  </section>;
 }
 
 function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 text-center"><Clock3 className="mx-auto text-[#91a098]" size={22} /><p className="mt-2 text-sm font-medium">Inga timmar loggade ännu</p><p className="mt-1 text-xs text-[#66746d]">Beskriv din arbetsdag ovan för att börja.</p></div>; }
@@ -279,7 +336,15 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: [string, W
   return <section className="animate-rise"><div className="flex items-end justify-between"><div><p className="text-sm font-medium text-[#176f4c]">Dag för dag</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1></div><button onClick={onAdd} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>{days.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-7 space-y-5">{days.map(([date, dayEntries]) => <article key={date} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><h2 className="font-semibold capitalize">{dayLabel(date)}</h2><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-4 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-center gap-3 py-4"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{project?.name || entry.projectId}</p><p className="truncate text-sm text-[#66746d]">{entry.description}</p></div><strong className="text-sm">{round(entry.hours)} h</strong><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div></article>)}</div>}</section>;
 }
 
-function Projects({ projects, onChange, onExport, onImport }: { projects: Project[]; onChange: (projects: Project[]) => void; onExport: () => void; onImport: () => void }) {
+function Projects({ projects, learningExamples, onChange, onDeleteLearning, onClearLearning, onExport, onImport }: { projects: Project[]; learningExamples: LearningExample[]; onChange: (projects: Project[]) => void; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExport: () => void; onImport: () => void }) {
   const update = (index: number, patch: Partial<Project>) => onChange(projects.map((project, itemIndex) => itemIndex === index ? { ...project, ...patch } : project));
-  return <section className="animate-rise"><div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt</h1><p className="mt-2 max-w-2xl text-[#66746d]">Beskriv projekten konkret. Den informationen hjälper AI:n att klassificera rätt.</p></div><div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project, index) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><input aria-label="Projektfärg" type="color" value={project.color} onChange={(event) => update(index, { color: event.target.value })} className="size-9 cursor-pointer rounded-lg border-0 bg-transparent" /><input aria-label="Projektnamn" value={project.name} onChange={(event) => update(index, { name: event.target.value })} className="focus-ring min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1 font-semibold hover:border-[#dfe7dc] focus:border-[#ccd8ce]" /></div><textarea aria-label="Projektbeskrivning" value={project.description} onChange={(event) => update(index, { description: event.target.value })} rows={3} className="focus-ring mt-4 w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f7f9f5] p-3 text-sm leading-6" />{project.id === "app-core-run" && <label className="mt-4 flex items-center justify-between text-sm"><span className="text-[#66746d]">Maxandel</span><span><input aria-label="Maxandel" type="number" min="1" max="100" value={project.maxShare || 25} onChange={(event) => update(index, { maxShare: Number(event.target.value) })} className="focus-ring w-16 rounded-lg border border-[#dfe7dc] px-2 py-1 text-right" /> %</span></label>}</article>)}</div><div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6"><div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Backup</h2><p className="text-sm text-[#66746d]">Flytta historiken mellan webbläsare eller datorer.</p></div></div><div className="mt-5 flex flex-wrap gap-3"><button onClick={onExport} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Download size={16} /> Exportera</button><button onClick={onImport} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold"><Upload size={16} /> Importera</button></div></div></section>;
+  return <section className="animate-rise">
+    <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Varje post som du bekräftar blir dessutom ett lokalt exempel som hjälper Tidskompassen att välja rätt nästa gång.</p></div>
+    <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project, index) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><input aria-label="Projektfärg" type="color" value={project.color} onChange={(event) => update(index, { color: event.target.value })} className="size-9 cursor-pointer rounded-lg border-0 bg-transparent" /><input aria-label="Projektnamn" value={project.name} onChange={(event) => update(index, { name: event.target.value })} className="focus-ring min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1 font-semibold hover:border-[#dfe7dc] focus:border-[#ccd8ce]" /></div><textarea aria-label="Projektbeskrivning" value={project.description} onChange={(event) => update(index, { description: event.target.value })} rows={3} className="focus-ring mt-4 w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f7f9f5] p-3 text-sm leading-6" />{project.id === "app-core-run" && <label className="mt-4 flex items-center justify-between text-sm"><span className="text-[#66746d]">Maxandel</span><span><input aria-label="Maxandel" type="number" min="1" max="100" value={project.maxShare || 25} onChange={(event) => update(index, { maxShare: Number(event.target.value) })} className="focus-ring w-16 rounded-lg border border-[#dfe7dc] px-2 py-1 text-right" /> %</span></label>}</article>)}</div>
+    <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel, bara i den här webbläsaren.</p></div></div>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Rensa alla</button>}</div>
+      {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du trycker “Ja, bekräfta” börjar den lokala inlärningen.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
+    </div>
+    <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6"><div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Backup</h2><p className="text-sm text-[#66746d]">Backupen innehåller även dina lokala inlärningsexempel.</p></div></div><div className="mt-5 flex flex-wrap gap-3"><button onClick={onExport} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Download size={16} /> Exportera</button><button onClick={onImport} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold"><Upload size={16} /> Importera</button></div></div>
+  </section>;
 }

@@ -8,13 +8,20 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Månadsöversikt och projektprocent
 - App Core – Run-varning vid 25 procent
 - Text- och mikrofoninmatning
-- Granskningssteg innan en post sparas
+- Obligatoriskt “Stämmer det här?”-steg innan en post sparas
+- Lokal inlärning från varje bekräftad projektklassificering
 - Manuell registrering, redigering och borttagning
 - Projektregler som kan ändras
 - Export och import av JSON-backup
 - Förberedda server-routes för AI-tolkning och sammanfattning
 
 AI-routes är avsiktligt avstängda i repot. Ingen arbetstext skickas till en extern tjänst förrän dataöverföringen uttryckligen har godkänts och providern har kopplats in.
+
+## Bekräftelse och lokal inlärning
+
+Varje ny eller ändrad post måste bekräftas med **Ja, bekräfta** innan den sparas. Den bekräftade beskrivningen och projektplaceringen sparas som ett lokalt inlärningsexempel. Vid liknande framtida beskrivningar kan Tidskompassen använda exemplen för att välja rätt projekt.
+
+Exemplen lämnar inte webbläsaren, skickas inte med till AI-routen och kan granskas eller raderas under **Projekt och inlärning**. De följer med i en exporterad backup.
 
 ## Starta lokalt
 

@@ -16,6 +16,13 @@ export type WorkEntry = {
 
 export type InterpretedEntry = Omit<WorkEntry, "id">;
 
+export type LearningExample = {
+  id: string;
+  text: string;
+  projectId: string;
+  confirmedAt: string;
+};
+
 export const defaultProjects: Project[] = [
   { id: "app-core-run", name: "App Core – Run", description: "Appbuggar, goalie, incidenter, support och generell felsökning.", maxShare: 25, color: "#176f4c" },
   { id: "new-markets", name: "New Markets", description: "Finland, nya marknader, registration och marknadslanseringar.", color: "#486fc2" },
