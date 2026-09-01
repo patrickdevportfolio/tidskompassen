@@ -464,7 +464,7 @@ export function WorklogApp() {
                 <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full bg-[#176f4c]" style={{ width: `${Math.min(100, plannedMonthHours ? (totalHours / plannedMonthHours) * 100 : 0)}%` }} /></div>
                 <p className="mt-2 text-xs text-[#66746d]">{monthWeekdays} vardagar × {HOURS_PER_WEEKDAY} h · {round(remainingMonthHours)} h kvar att logga</p>
                 <div className="mt-7 space-y-4">
-                  {stats.map((item) => <StatBar key={item.id} item={item} />)}
+                  {stats.filter((item) => item.hours > 0).map((item) => <StatBar key={item.id} item={item} />)}
                 </div>
               </div>
             </section>
