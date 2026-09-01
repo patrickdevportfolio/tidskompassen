@@ -1,36 +1,66 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Tidskompassen
 
-## Getting Started
+En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i webbläsarens `localStorage`; servern används bara för inloggning och, efter aktivt godkännande, AI-anrop.
 
-First, run the development server:
+## Funktioner i första versionen
 
-```bash
+- Enkel serverkontrollerad inloggning med signerad HttpOnly-cookie
+- Månadsöversikt och projektprocent
+- App Core – Run-varning vid 25 procent
+- Text- och mikrofoninmatning
+- Granskningssteg innan en post sparas
+- Manuell registrering, redigering och borttagning
+- Projektregler som kan ändras
+- Export och import av JSON-backup
+- Förberedda server-routes för AI-tolkning och sammanfattning
+
+AI-routes är avsiktligt avstängda i repot. Ingen arbetstext skickas till en extern tjänst förrän dataöverföringen uttryckligen har godkänts och providern har kopplats in.
+
+## Starta lokalt
+
+```powershell
+Copy-Item .env.example .env.local
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Öppna `http://localhost:3000`. Om ingen `.env.local` finns används bara lokalt `patrick` / `demo` som utvecklingsvärden.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Verifiera en produktionsversion med:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```powershell
+npm run build
+```
 
-## Learn More
+## Billig AI-koppling
 
-To learn more about Next.js, take a look at the following resources:
+För den här typen av klassificering är `gpt-4o-mini` ett rimligt och billigt startval. Modellen stöder Structured Outputs och kostar enligt OpenAI Docs 0,15 USD per miljon input-token och 0,60 USD per miljon output-token. En kort tidrapport bör därför normalt kosta långt under ett öre, men sätt ändå en låg månadsbudget i OpenAI-plattformen.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Skapa ett separat OpenAI API-projekt och en API-nyckel.
+2. Sätt en låg spend limit/spend alert.
+3. Lägg `OPENAI_API_KEY` och `AI_MODEL=gpt-4o-mini` i `.env.local` lokalt och som Secrets i Vercel.
+4. Implementera OpenAI Responses API endast i `src/app/api/interpret/route.ts` och `src/app/api/generate/route.ts`.
+5. Använd Structured Outputs för tidsposterna och validera projekt-id, datum, timmar och maxlängder på servern.
+6. Använd `store: false`, skicka bara den text som användaren aktivt väljer att tolka och spara aldrig API-nyckeln med prefixet `NEXT_PUBLIC_`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Koppla GitHub till Vercel
 
-## Deploy on Vercel
+1. Logga in på Vercel och välj **New Project**.
+2. Importera GitHub-repot `work-time-log`.
+3. Vercel känner igen Next.js; behåll standardinställningarna och repo-roten som Root Directory.
+4. Lägg följande under **Settings → Environment Variables** för Production och Preview:
+   - `APP_USERNAME`
+   - `APP_PASSWORD`
+   - `AUTH_SECRET`
+   - senare även `OPENAI_API_KEY` och `AI_MODEL`
+5. Markera lösenord, auth secret och API-nyckel som **Secret**.
+6. Klicka **Deploy**. Pushar till `main` blir produktion och övriga brancher blir preview-deployments.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Ändrade miljövariabler gäller först efter en ny deployment.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Viktigt om data
+
+- Arbetshistoriken finns endast i den aktuella webbläsaren och synkas inte mellan enheter.
+- Exportera backup regelbundet.
+- En browser-data-rensning tar bort historiken om ingen backup finns.
+- Inloggningen skyddar sidan och AI-kostnaden, men är avsedd för en personlig app—not ett fleranvändarsystem.

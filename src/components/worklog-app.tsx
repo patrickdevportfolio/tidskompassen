@@ -1,0 +1,285 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArchiveRestore, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download,
+  FileText, LayoutDashboard, LogOut, Mic, Pencil, Plus, Settings2, Sparkles, Square, Trash2, Upload,
+} from "lucide-react";
+import { defaultProjects, type InterpretedEntry, type Project, type WorkEntry } from "@/lib/types";
+
+const ENTRY_KEY = "tidskompassen.entries.v1";
+const PROJECT_KEY = "tidskompassen.projects.v1";
+type Tab = "overview" | "history" | "projects";
+
+const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+const monthLabel = (value: string) => {
+  const [year, month] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("sv-SE", { month: "long", year: "numeric" }).format(new Date(year, month - 1, 1));
+};
+const dayLabel = (value: string) => new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${value}T12:00:00`));
+const round = (value: number) => Math.round(value * 10) / 10;
+const uid = () => crypto.randomUUID();
+
+type SpeechRecognitionEventLike = { results: ArrayLike<{ 0: { transcript: string } }> };
+type SpeechRecognitionLike = {
+  lang: string; interimResults: boolean; continuous: boolean;
+  start: () => void; stop: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onend: (() => void) | null; onerror: (() => void) | null;
+};
+
+export function WorklogApp() {
+  const [entries, setEntries] = useState<WorkEntry[]>([]);
+  const [projects, setProjects] = useState<Project[]>(defaultProjects);
+  const [loaded, setLoaded] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
+  const [selectedMonth, setSelectedMonth] = useState(monthKey());
+  const [input, setInput] = useState("");
+  const [preview, setPreview] = useState<InterpretedEntry[] | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [listening, setListening] = useState(false);
+  const [generated, setGenerated] = useState("");
+  const importRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(() => {
+    let savedEntries: WorkEntry[] | null = null;
+    let savedProjects: Project[] | null = null;
+    let loadError = false;
+    try {
+      const entryText = localStorage.getItem(ENTRY_KEY);
+      const projectText = localStorage.getItem(PROJECT_KEY);
+      if (entryText) savedEntries = JSON.parse(entryText);
+      if (projectText) savedProjects = JSON.parse(projectText);
+    } catch { loadError = true; }
+    queueMicrotask(() => {
+      if (savedEntries) setEntries(savedEntries);
+      if (savedProjects) setProjects(savedProjects);
+      if (loadError) setNotice("Kunde inte läsa sparad lokal data.");
+      setLoaded(true);
+    });
+  }, []);
+
+  useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
+  useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
+
+  const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
+  const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
+  const stats = useMemo(() => projects.map((project) => {
+    const hours = monthEntries.filter((entry) => entry.projectId === project.id).reduce((sum, entry) => sum + entry.hours, 0);
+    return { ...project, hours, share: totalHours ? (hours / totalHours) * 100 : 0 };
+  }), [monthEntries, projects, totalHours]);
+  const days = useMemo(() => {
+    const grouped = new Map<string, WorkEntry[]>();
+    [...monthEntries].sort((a, b) => b.date.localeCompare(a.date)).forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) || []), entry]));
+    return [...grouped.entries()];
+  }, [monthEntries]);
+  const runStat = stats.find((item) => item.id === "app-core-run");
+
+  function shiftMonth(delta: number) {
+    const [year, month] = selectedMonth.split("-").map(Number);
+    setSelectedMonth(monthKey(new Date(year, month - 1 + delta, 1)));
+  }
+
+  async function interpret() {
+    if (!input.trim()) return;
+    setBusy(true); setNotice("");
+    try {
+      const response = await fetch("/api/interpret", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: input, today: todayIso(), projects: projects.map(({ id, name, description }) => ({ id, name, description })) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Tolkningen misslyckades.");
+      setPreview(data.entries.map((entry: Omit<InterpretedEntry, "date">) => ({ ...entry, date: data.date })));
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Tolkningen misslyckades."); }
+    finally { setBusy(false); }
+  }
+
+  function manualEntry() {
+    setEditingId(null);
+    setPreview([{ date: todayIso(), projectId: projects[0]?.id || "other", hours: 1, description: "" }]);
+  }
+
+  function editEntry(entry: WorkEntry) {
+    setEditingId(entry.id);
+    setPreview([{ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }]);
+    setTab("overview");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function savePreview() {
+    if (!preview || preview.some((entry) => !entry.description.trim() || entry.hours <= 0)) {
+      setNotice("Fyll i beskrivning och ett positivt antal timmar."); return;
+    }
+    if (editingId && preview.length === 1) {
+      setEntries((current) => current.map((entry) => entry.id === editingId ? { ...preview[0], id: editingId } : entry));
+    } else {
+      setEntries((current) => [...current, ...preview.map((entry) => ({ ...entry, id: uid() }))]);
+    }
+    setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput("");
+    setNotice("Sparat lokalt i den här webbläsaren.");
+  }
+
+  function startVoice() {
+    if (listening) { recognitionRef.current?.stop(); return; }
+    const Speech = (window as typeof window & { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition
+      || (window as typeof window & { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+    if (!Speech) { setNotice("Taligenkänning stöds inte här. Använd tangentbordets mikrofon eller skriv texten."); return; }
+    const recognition = new Speech(); recognition.lang = "sv-SE"; recognition.interimResults = false; recognition.continuous = true;
+    recognition.onresult = (event) => setInput((current) => `${current}${current ? " " : ""}${event.results[event.results.length - 1][0].transcript}`);
+    recognition.onend = () => setListening(false); recognition.onerror = () => { setListening(false); setNotice("Mikrofonen kunde inte startas."); };
+    recognitionRef.current = recognition; recognition.start(); setListening(true);
+  }
+
+  function exportBackup() {
+    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), entries, projects }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `worklog-backup-${todayIso()}.json`; link.click(); URL.revokeObjectURL(url);
+  }
+
+  async function importBackup(file?: File) {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!Array.isArray(data.entries) || !Array.isArray(data.projects)) throw new Error();
+      setEntries(data.entries); setProjects(data.projects); setNotice("Backup importerad.");
+    } catch { setNotice("Filen är inte en giltig Tidskompassen-backup."); }
+  }
+
+  async function generate(kind: "summary" | "run-explanation") {
+    const source = kind === "run-explanation" ? monthEntries.filter((entry) => entry.projectId === "app-core-run") : monthEntries;
+    if (!source.length) { setNotice("Det finns inga poster att sammanfatta."); return; }
+    setBusy(true); setNotice(""); setGenerated("");
+    try {
+      const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        kind, month: monthLabel(selectedMonth), entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
+      }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error); setGenerated(data.text);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Kunde inte generera texten."); }
+    finally { setBusy(false); }
+  }
+
+  if (!loaded) return <div className="min-h-screen grid place-items-center text-[#66746d]">Öppnar din arbetsyta…</div>;
+
+  return (
+    <div className="min-h-screen lg:grid lg:grid-cols-[250px_1fr]">
+      <aside className="hidden lg:flex sticky top-0 h-screen flex-col border-r border-[#dfe7dc] bg-white/85 p-5 backdrop-blur-xl">
+        <Brand />
+        <nav className="mt-10 space-y-1">
+          <NavButton active={tab === "overview"} onClick={() => setTab("overview")} icon={<LayoutDashboard size={18} />}>Översikt</NavButton>
+          <NavButton active={tab === "history"} onClick={() => setTab("history")} icon={<CalendarDays size={18} />}>Historik</NavButton>
+          <NavButton active={tab === "projects"} onClick={() => setTab("projects")} icon={<Settings2 size={18} />}>Projekt</NavButton>
+        </nav>
+        <div className="mt-auto space-y-2">
+          <button onClick={exportBackup} className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><Download size={17} /> Exportera backup</button>
+          <form action="/api/auth/logout" method="post"><button className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><LogOut size={17} /> Logga ut</button></form>
+        </div>
+      </aside>
+
+      <main className="min-w-0 pb-24 lg:pb-10">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#dfe7dc] bg-[#f4f7f1]/90 px-4 backdrop-blur-xl sm:px-8 lg:px-10">
+          <div className="lg:hidden"><Brand compact /></div>
+          <p className="hidden lg:block text-sm text-[#66746d]">Din personliga arbetsyta</p>
+          <MonthPicker value={selectedMonth} onChange={shiftMonth} />
+        </header>
+
+        <div className="mx-auto max-w-6xl px-4 py-7 sm:px-8 lg:px-10 lg:py-10">
+          {notice && <div role="status" className="mb-5 flex items-start justify-between gap-4 rounded-xl border border-[#dfe7dc] bg-white px-4 py-3 text-sm shadow-sm"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Stäng">×</button></div>}
+          {tab === "overview" && <>
+            <section className="grid gap-5 xl:grid-cols-[1.35fr_.65fr]">
+              <div className="rounded-[1.75rem] bg-[#173f2d] p-6 text-white shadow-[0_18px_50px_rgba(23,63,45,.13)] sm:p-8">
+                <div className="flex items-center justify-between"><span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/75">AI-assistent</span><Sparkles size={20} className="text-[#c9f270]" /></div>
+                <h1 className="mt-6 text-3xl font-semibold tracking-[-.04em] sm:text-4xl">Vad har du jobbat med?</h1>
+                <textarea value={input} onChange={(event) => setInput(event.target.value)} rows={4} placeholder="Exempel: Idag jobbade jag två timmar med loginbuggen och tre timmar med New Markets…" className="focus-ring mt-5 w-full resize-none rounded-2xl border border-white/15 bg-white/10 p-4 text-base leading-7 text-white outline-none placeholder:text-white/40" />
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button onClick={startVoice} className={`focus-ring flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${listening ? "bg-red-100 text-red-800" : "bg-white/10 hover:bg-white/15"}`}>{listening ? <Square size={16} fill="currentColor" /> : <Mic size={17} />}{listening ? "Stoppa" : "Prata"}</button>
+                  <button onClick={interpret} disabled={busy || !input.trim()} className="focus-ring flex items-center gap-2 rounded-xl bg-[#c9f270] px-5 py-3 text-sm font-semibold text-[#173f2d] transition hover:bg-[#d9ff8c] disabled:opacity-45"><Sparkles size={17} />{busy ? "Arbetar…" : "Tolka med AI"}</button>
+                  <button onClick={manualEntry} className="focus-ring ml-auto flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-white/70 hover:text-white"><Plus size={17} /> Lägg till manuellt</button>
+                </div>
+              </div>
+
+              <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8">
+                <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
+                <div className="mt-2 flex items-end gap-2"><strong className="text-5xl font-semibold tracking-[-.05em]">{round(totalHours)}</strong><span className="pb-1 text-[#66746d]">timmar</span></div>
+                <div className="mt-7 space-y-4">
+                  {stats.map((item) => <StatBar key={item.id} item={item} />)}
+                </div>
+              </div>
+            </section>
+
+            {preview && <PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} />}
+
+            <section className="mt-7 grid gap-5 lg:grid-cols-[1fr_.8fr]">
+              <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
+                <div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Projektfördelning</p><h2 className="mt-1 text-xl font-semibold">Den här månaden</h2></div><button onClick={() => setTab("history")} className="focus-ring text-sm font-medium text-[#176f4c]">Visa historik</button></div>
+                <div className="mt-6 flex h-5 overflow-hidden rounded-full bg-[#edf2eb]">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} style={{ width: `${item.share}%`, background: item.color }} title={`${item.name}: ${round(item.share)} %`} />)}</div>
+                {totalHours === 0 && <EmptyState />}
+                {totalHours > 0 && <div className="mt-6 grid gap-3 sm:grid-cols-2">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} className="flex items-center justify-between rounded-xl bg-[#f7f9f5] px-4 py-3 text-sm"><span className="flex items-center gap-2"><i className="size-2 rounded-full" style={{ background: item.color }} />{item.name}</span><strong>{round(item.share)} %</strong></div>)}</div>}
+              </div>
+              <div className={`rounded-[1.5rem] border p-6 shadow-sm ${runStat && runStat.share > 25 ? "border-amber-200 bg-amber-50" : "border-[#dfe7dc] bg-white"}`}>
+                <div className="flex items-start justify-between"><div><p className="text-sm text-[#66746d]">App Core – Run</p><h2 className="mt-1 text-3xl font-semibold">{round(runStat?.share || 0)} %</h2></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${(runStat?.share || 0) > 25 ? "bg-red-100 text-red-700" : (runStat?.share || 0) >= 20 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{(runStat?.share || 0) > 25 ? "Över gräns" : "Inom gräns"}</span></div>
+                <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-[#176f4c]" style={{ width: `${Math.min(100, (runStat?.share || 0) * 4)}%` }} /></div>
+                <p className="mt-2 text-xs text-[#66746d]">Gräns: 25 %</p>
+                <button onClick={() => generate("run-explanation")} disabled={busy || !runStat?.hours} className="focus-ring mt-5 flex items-center gap-2 text-sm font-semibold text-[#176f4c] disabled:opacity-40"><Sparkles size={16} /> Generera förklaring</button>
+              </div>
+            </section>
+
+            <section className="mt-5 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-[#66746d]">AI-utkast</p><h2 className="mt-1 text-xl font-semibold">Månadssammanfattning</h2></div><button onClick={() => generate("summary")} disabled={busy || !monthEntries.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold hover:bg-[#f4f7f1] disabled:opacity-40"><FileText size={16} /> Generera</button></div>
+              {generated ? <div className="mt-5 rounded-xl bg-[#f4f7f1] p-5 leading-7"><p>{generated}</p><button onClick={() => navigator.clipboard.writeText(generated)} className="focus-ring mt-4 flex items-center gap-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera</button></div> : <p className="mt-5 text-sm leading-6 text-[#66746d]">När månaden är klar kan AI:n skapa en kort sammanfattning av dina sparade poster.</p>}
+            </section>
+          </>}
+
+          {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
+          {tab === "projects" && <Projects projects={projects} onChange={setProjects} onExport={exportBackup} onImport={() => importRef.current?.click()} />}
+        </div>
+      </main>
+
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-[#dfe7dc] bg-white/95 px-3 pb-[max(.5rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur lg:hidden">
+        <MobileNav active={tab === "overview"} onClick={() => setTab("overview")} icon={<LayoutDashboard size={20} />}>Översikt</MobileNav>
+        <MobileNav active={tab === "history"} onClick={() => setTab("history")} icon={<CalendarDays size={20} />}>Historik</MobileNav>
+        <MobileNav active={tab === "projects"} onClick={() => setTab("projects")} icon={<Settings2 size={20} />}>Projekt</MobileNav>
+      </nav>
+      <input ref={importRef} type="file" accept="application/json" className="hidden" onChange={(event) => importBackup(event.target.files?.[0])} />
+    </div>
+  );
+}
+
+function Brand({ compact = false }: { compact?: boolean }) {
+  return <div className="flex items-center gap-3 font-semibold tracking-tight"><span className={`grid place-items-center rounded-xl bg-[#173f2d] text-[#c9f270] ${compact ? "size-9" : "size-10"}`}><Clock3 size={compact ? 18 : 20} /></span>{!compact && "Tidskompassen"}</div>;
+}
+
+function MonthPicker({ value, onChange }: { value: string; onChange: (delta: number) => void }) {
+  return <div className="flex items-center gap-1 rounded-xl border border-[#dfe7dc] bg-white p-1 shadow-sm"><button onClick={() => onChange(-1)} aria-label="Föregående månad" className="focus-ring grid size-8 place-items-center rounded-lg hover:bg-[#f1f5ef]"><ChevronLeft size={17} /></button><span className="min-w-28 text-center text-sm font-semibold capitalize sm:min-w-36">{monthLabel(value)}</span><button onClick={() => onChange(1)} aria-label="Nästa månad" className="focus-ring grid size-8 place-items-center rounded-lg hover:bg-[#f1f5ef]"><ChevronRight size={17} /></button></div>;
+}
+
+function NavButton({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
+  return <button onClick={onClick} className={`focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? "bg-[#eaf4e8] text-[#176f4c]" : "text-[#66746d] hover:bg-[#f1f5ef]"}`}>{icon}{children}</button>;
+}
+function MobileNav({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
+  return <button onClick={onClick} className={`focus-ring flex flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium ${active ? "text-[#176f4c]" : "text-[#7b8982]"}`}>{icon}{children}</button>;
+}
+
+function StatBar({ item }: { item: Project & { hours: number; share: number } }) {
+  return <div><div className="mb-1.5 flex items-center justify-between text-sm"><span>{item.name}</span><span className="text-[#66746d]"><strong className="text-[#17231d]">{round(item.hours)} h</strong> · {round(item.share)} %</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full transition-all" style={{ width: `${item.share}%`, background: item.color }} /></div></div>;
+}
+
+function PreviewCard({ entries, projects, editing, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
+  const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
+  const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
+  return <section className="mt-7 animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7"><div className="flex items-center justify-between"><div><p className="text-sm font-medium text-[#176f4c]">Kontrollera innan du sparar</p><h2 className="mt-1 text-xl font-semibold">{editing ? "Redigera post" : "AI:n har tolkat detta"}</h2></div><span className="rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span></div><div className="mt-5 space-y-4">{entries.map((entry, index) => <div key={index} className="grid gap-3 rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_1fr_90px_auto]"><input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" /><select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select><input aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" /><button onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button><input aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm sm:col-span-4" /></div>)}</div><div className="mt-5 flex justify-end gap-3"><button onClick={onCancel} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#66746d]">Avbryt</button><button onClick={onSave} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white"><Check size={17} /> Spara</button></div></section>;
+}
+
+function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 text-center"><Clock3 className="mx-auto text-[#91a098]" size={22} /><p className="mt-2 text-sm font-medium">Inga timmar loggade ännu</p><p className="mt-1 text-xs text-[#66746d]">Beskriv din arbetsdag ovan för att börja.</p></div>; }
+
+function History({ days, projects, onEdit, onDelete, onAdd }: { days: [string, WorkEntry[]][]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
+  return <section className="animate-rise"><div className="flex items-end justify-between"><div><p className="text-sm font-medium text-[#176f4c]">Dag för dag</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1></div><button onClick={onAdd} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>{days.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-7 space-y-5">{days.map(([date, dayEntries]) => <article key={date} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><h2 className="font-semibold capitalize">{dayLabel(date)}</h2><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-4 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-center gap-3 py-4"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{project?.name || entry.projectId}</p><p className="truncate text-sm text-[#66746d]">{entry.description}</p></div><strong className="text-sm">{round(entry.hours)} h</strong><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div></article>)}</div>}</section>;
+}
+
+function Projects({ projects, onChange, onExport, onImport }: { projects: Project[]; onChange: (projects: Project[]) => void; onExport: () => void; onImport: () => void }) {
+  const update = (index: number, patch: Partial<Project>) => onChange(projects.map((project, itemIndex) => itemIndex === index ? { ...project, ...patch } : project));
+  return <section className="animate-rise"><div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt</h1><p className="mt-2 max-w-2xl text-[#66746d]">Beskriv projekten konkret. Den informationen hjälper AI:n att klassificera rätt.</p></div><div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project, index) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><input aria-label="Projektfärg" type="color" value={project.color} onChange={(event) => update(index, { color: event.target.value })} className="size-9 cursor-pointer rounded-lg border-0 bg-transparent" /><input aria-label="Projektnamn" value={project.name} onChange={(event) => update(index, { name: event.target.value })} className="focus-ring min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1 font-semibold hover:border-[#dfe7dc] focus:border-[#ccd8ce]" /></div><textarea aria-label="Projektbeskrivning" value={project.description} onChange={(event) => update(index, { description: event.target.value })} rows={3} className="focus-ring mt-4 w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f7f9f5] p-3 text-sm leading-6" />{project.id === "app-core-run" && <label className="mt-4 flex items-center justify-between text-sm"><span className="text-[#66746d]">Maxandel</span><span><input aria-label="Maxandel" type="number" min="1" max="100" value={project.maxShare || 25} onChange={(event) => update(index, { maxShare: Number(event.target.value) })} className="focus-ring w-16 rounded-lg border border-[#dfe7dc] px-2 py-1 text-right" /> %</span></label>}</article>)}</div><div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6"><div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Backup</h2><p className="text-sm text-[#66746d]">Flytta historiken mellan webbläsare eller datorer.</p></div></div><div className="mt-5 flex flex-wrap gap-3"><button onClick={onExport} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Download size={16} /> Exportera</button><button onClick={onImport} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold"><Upload size={16} /> Importera</button></div></div></section>;
+}
