@@ -49,6 +49,12 @@ button, a { -webkit-tap-highlight-color: transparent; }
 [class~="text-[#17231d]"] { color: #edf4ee !important; }
 [class~="text-[#66746d]"] { color: #aab8ae !important; }
 [class~="text-[#4d5c54]"] { color: #c4d0c7 !important; }
+[class~="text-[#176f4c]"] { color: #65d39a !important; }
+[class~="bg-red-50"], [class~="bg-red-50/60"] { background-color: #3a1f25 !important; }
+[class~="bg-red-100"] { background-color: #51242b !important; }
+[class~="text-red-900"], [class~="text-red-800"], [class~="text-red-800/75"] { color: #ffb4b4 !important; }
+[class~="text-red-700"] { color: #ff8f8f !important; }
+[class~="border-red-200"], [class~="border-red-300"] { border-color: #8e4650 !important; }
 input, textarea, select { color-scheme: dark; }
 
 @keyframes rise {
