@@ -344,13 +344,26 @@ export function WorklogApp() {
     } catch { setNotice("Filen är inte en giltig Tidskompassen-backup."); }
   }
 
-  function downloadMonthlyReport() {
-    if (!monthEntries.length || !currentMonthlyText.summary) return;
+  function monthlyReportText() {
     const allocation = stats.filter((item) => item.hours > 0).map((item) => `${item.name}: ${round(item.hours)} h (${round(item.share)} %)`).join("\n");
     const details = groupDaysByWeek([...days].reverse()).map((week) => weeklyReportText(week, projects)).join("\n\n");
     const runExplanation = currentMonthlyText.runExplanation ? `\n\nFÖRKLARING – APP CORE RUN\n${currentMonthlyText.runExplanation}` : "";
-    const report = `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${currentMonthlyText.summary}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nVECKOVIS REDOGÖRELSE\n${details}\n`;
-    downloadFile(`tidrapport-${selectedMonth}.txt`, report, "text/plain;charset=utf-8");
+    return `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${currentMonthlyText.summary || ""}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nVECKOVIS REDOGÖRELSE\n${details}\n`;
+  }
+
+  function downloadMonthlyReport() {
+    if (!monthEntries.length || !currentMonthlyText.summary) return;
+    downloadFile(`tidrapport-${selectedMonth}.txt`, monthlyReportText(), "text/plain;charset=utf-8");
+  }
+
+  async function copyMonthlyReport() {
+    if (!monthEntries.length || !currentMonthlyText.summary) return;
+    try {
+      await navigator.clipboard.writeText(monthlyReportText());
+      setNotice("Rapporten är kopierad och kan klistras in direkt i Slack.");
+    } catch {
+      setNotice("Kunde inte kopiera rapporten. Försök igen eller ladda ner textfilen.");
+    }
   }
 
   function clearAndRestart() {
@@ -460,8 +473,8 @@ export function WorklogApp() {
             </section>
 
             <section className="mt-5 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-[#66746d]">Redogörelse för månaden</p><h2 className="mt-1 text-xl font-semibold">Månadssammanfattning</h2></div><div className="flex flex-wrap gap-2"><button onClick={() => generate("summary")} disabled={busy || !monthEntries.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold hover:bg-[#f4f7f1] disabled:opacity-40"><FileText size={16} /> {currentMonthlyText.summary ? "Generera om" : "Generera"}</button><button onClick={downloadMonthlyReport} disabled={!monthEntries.length || !currentMonthlyText.summary} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"><FileDown size={16} /> Ladda ner hela rapporten</button></div></div>
-              {currentMonthlyText.summary ? <div className="mt-5 rounded-xl bg-[#f4f7f1] p-5 leading-7"><p>{currentMonthlyText.summary}</p><div className="mt-4 flex flex-wrap items-center gap-4"><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.summary || "")} className="focus-ring flex items-center gap-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera</button><span className="text-xs text-[#66746d]">Textfilen innehåller sammanfattning, projektfördelning och alla poster dag för dag.</span></div></div> : <p className="mt-5 text-sm leading-6 text-[#66746d]">Generera först sammanfattningen. Därefter blir knappen för den kompletta månadsrapporten aktiv.</p>}
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-[#66746d]">Redogörelse för månaden</p><h2 className="mt-1 text-xl font-semibold">Månadssammanfattning</h2></div><div className="flex flex-wrap gap-2"><button onClick={() => generate("summary")} disabled={busy || !monthEntries.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold hover:bg-[#f4f7f1] disabled:opacity-40"><FileText size={16} /> {currentMonthlyText.summary ? "Generera om" : "Generera"}</button><button onClick={copyMonthlyReport} disabled={!monthEntries.length || !currentMonthlyText.summary} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Copy size={16} /> Kopiera för Slack</button><button onClick={downloadMonthlyReport} disabled={!monthEntries.length || !currentMonthlyText.summary} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"><FileDown size={16} /> Ladda ner hela rapporten</button></div></div>
+              {currentMonthlyText.summary ? <div className="mt-5 rounded-xl bg-[#f4f7f1] p-5 leading-7"><p>{currentMonthlyText.summary}</p><div className="mt-4 flex flex-wrap items-center gap-4"><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.summary || "")} className="focus-ring flex items-center gap-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera sammanfattning</button><span className="text-xs text-[#66746d]">Textfilen innehåller sammanfattning, projektfördelning och alla poster dag för dag.</span></div></div> : <p className="mt-5 text-sm leading-6 text-[#66746d]">Generera först sammanfattningen. Därefter blir knapparna för rapporten aktiva.</p>}
             </section>
           </>}
 

@@ -26,8 +26,8 @@ export async function POST(request: Request) {
       model: process.env.AI_MODEL || "gpt-4o-mini",
       store: false,
       instructions: isRunExplanation
-        ? "Skriv en kort, professionell svensk förklaring till en chef om månadens App Core Run-arbete. Sammanfatta Release och Lifecycle management sakligt. Hitta inte på något och nämn endast sådant som finns i posterna."
-        : "Skriv en kort, professionell svensk månadssammanfattning till en chef. Beskriv vad personen arbetat med, viktigaste arbetsområdena och fördelningen i stora drag. Hitta inte på resultat eller detaljer som saknas.",
+        ? "Skriv en mycket kort, professionell svensk förklaring till en chef (2–3 meningar). Sammanfatta Release och Lifecycle management sakligt. Hitta inte på något och nämn endast sådant som finns i posterna."
+        : "Skriv en mycket kort, professionell svensk månadssammanfattning till en chef (3–5 meningar, högst 80 ord). Nämn de viktigaste arbetsområdena och fördelningen i stora drag. Hitta inte på resultat eller detaljer som saknas.",
       input: `Månad: ${body.month}\n\nTidsposter:\n${body.entries.map((entry) => `${entry.date} | ${entry.project} | ${entry.hours} h | ${entry.description}`).join("\n")}`,
     });
 
