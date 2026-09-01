@@ -14,6 +14,7 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Manuell registrering, redigering och borttagning
 - Fasta projektregler som används av AI-klassificeringen
 - Veckogrupperad historik med kort arbetsnotering och kopiering av en hel vecka
+- Separat JSON-export av lokal inlärning för granskning och hårdkodning av nya regler
 - Export och import av JSON-backup
 - Nedladdningsbar månadsrapport i textformat med sammanfattning, fördelning och veckovis redogörelse
 - Säker “Rensa och börja om”-funktion

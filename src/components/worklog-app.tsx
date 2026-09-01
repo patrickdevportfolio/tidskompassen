@@ -248,6 +248,25 @@ export function WorklogApp() {
     downloadFile(`worklog-backup-${todayIso()}.json`, JSON.stringify({ version: 3, exportedAt: new Date().toISOString(), entries, projects, learningExamples, monthlyTexts }, null, 2), "application/json");
   }
 
+  function exportLearning() {
+    if (!learningExamples.length) return;
+    const learning = learningExamples.map((example) => ({
+      text: example.text,
+      projectId: example.projectId,
+      projectName: projects.find((project) => project.id === example.projectId)?.name || example.projectId,
+      confirmedAt: example.confirmedAt,
+    }));
+    const projectRules = projects.map(({ id, name, description, countsAsRun }) => ({ id, name, description, countsAsRun: Boolean(countsAsRun) }));
+    downloadFile(`tidskompassen-inlarning-${todayIso()}.json`, JSON.stringify({
+      format: "tidskompassen-learning",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      purpose: "Bifoga filen till Codex för att granska inlärningen och föreslå hårdkodade projektregler.",
+      projectRules,
+      learning,
+    }, null, 2), "application/json");
+  }
+
   async function importBackup(file?: File) {
     if (!file) return;
     try {
@@ -378,7 +397,7 @@ export function WorklogApp() {
           </>}
 
           {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
-          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
+          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
         </div>
       </main>
 
@@ -450,12 +469,13 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
   </section>;
 }
 
-function Projects({ projects, learningExamples, hasLocalData, resetArmed, onDeleteLearning, onClearLearning, onExport, onImport, onArmReset, onCancelReset, onConfirmReset }: { projects: Project[]; learningExamples: LearningExample[]; hasLocalData: boolean; resetArmed: boolean; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExport: () => void; onImport: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void }) {
+function Projects({ projects, learningExamples, hasLocalData, resetArmed, onDeleteLearning, onClearLearning, onExportLearning, onExport, onImport, onArmReset, onCancelReset, onConfirmReset }: { projects: Project[]; learningExamples: LearningExample[]; hasLocalData: boolean; resetArmed: boolean; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExportLearning: () => void; onExport: () => void; onImport: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void }) {
   return <section className="animate-rise">
     <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Varje post som du bekräftar blir dessutom ett lokalt exempel som hjälper Tidskompassen att välja rätt nästa gång.</p></div>
     <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><span className="size-4 rounded-full" style={{ background: project.color }} /><h2 className="font-semibold">{project.name}</h2></div><p className="mt-4 text-sm leading-6 text-[#66746d]">{project.description}</p>{project.countsAsRun && <div className="mt-4 flex items-center justify-between rounded-xl bg-[#f7f9f5] px-3 py-2 text-sm"><span className="text-[#66746d]">Räknas som Run</span><strong>{RUN_LIMIT} % Run totalt / {OTHER_PROJECTS_TARGET} % övrigt</strong></div>}</article>)}</div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel, bara i den här webbläsaren.</p></div></div>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Rensa alla</button>}</div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel, bara i den här webbläsaren.</p></div></div><div className="flex flex-wrap items-center gap-3"><button onClick={onExportLearning} disabled={!learningExamples.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-3 py-2 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Download size={15} /> Ladda ner inlärning</button>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Rensa alla</button>}</div></div>
+      <p className="mt-4 rounded-xl bg-[#f7f9f5] p-4 text-sm leading-6 text-[#66746d]">Inlärningsfilen innehåller bekräftade exempel och deras projektkopplingar, men inte själva tidrapporten eller månadssammanfattningarna. Bifoga JSON-filen i en Codex-uppgift så kan reglerna granskas och hårdkodas.</p>
       {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du trycker “Ja, bekräfta” börjar den lokala inlärningen.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
     </div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6">
