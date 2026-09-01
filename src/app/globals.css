@@ -55,6 +55,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 [class~="text-red-900"], [class~="text-red-800"], [class~="text-red-800/75"] { color: #ffb4b4 !important; }
 [class~="text-red-700"] { color: #ff8f8f !important; }
 [class~="border-red-200"], [class~="border-red-300"] { border-color: #8e4650 !important; }
+[class*="hover:bg-[#f4f7f1]"]:hover { background-color: #26372c !important; color: #edf4ee !important; }
 input, textarea, select { color-scheme: dark; }
 
 @keyframes rise {
