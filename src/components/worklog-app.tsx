@@ -129,6 +129,7 @@ export function WorklogApp() {
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
+  const [reportPromptOpen, setReportPromptOpen] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -164,7 +165,6 @@ export function WorklogApp() {
   useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(LEARNING_KEY, JSON.stringify(learningExamples)); }, [learningExamples, loaded]);
-
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
   const stats = useMemo(() => projects.map((project) => {
@@ -176,6 +176,17 @@ export function WorklogApp() {
     [...monthEntries].sort((a, b) => b.date.localeCompare(a.date)).forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) || []), entry]));
     return [...grouped.entries()];
   }, [monthEntries]);
+  useEffect(() => {
+    if (!loaded || !monthEntries.length || selectedMonth !== monthKey()) return;
+    const today = new Date();
+    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    while (lastDay.getDay() === 0 || lastDay.getDay() === 6) lastDay.setDate(lastDay.getDate() - 1);
+    const promptKey = `tidskompassen.report-prompt.${selectedMonth}`;
+    if (todayIso() === lastDay.toLocaleDateString("sv-SE") && !sessionStorage.getItem(promptKey)) {
+      sessionStorage.setItem(promptKey, "shown");
+      window.setTimeout(() => setReportPromptOpen(true), 0);
+    }
+  }, [loaded, monthEntries.length, selectedMonth]);
   const runProjectIds = useMemo(() => new Set(projects.filter((project) => project.countsAsRun).map((project) => project.id)), [projects]);
   const runHours = stats.filter((item) => item.countsAsRun).reduce((sum, item) => sum + item.hours, 0);
   const monthWeekdays = weekdaysInMonth(selectedMonth);
@@ -340,16 +351,22 @@ export function WorklogApp() {
     } catch { setNotice("Filen är inte en giltig Tidskompassen-backup."); }
   }
 
-  function monthlyReportText() {
+  function monthlyReportText(summaryOverride?: string) {
     const allocation = stats.filter((item) => item.hours > 0).map((item) => `${item.name}: ${round(item.hours)} h (${round(item.share)} %)`).join("\n");
     const details = groupDaysByWeek([...days].reverse()).map((week) => weeklyReportText(week, projects)).join("\n\n");
     const runExplanation = currentMonthlyText.runExplanation ? `\n\nFÖRKLARING – APP CORE RUN\n${currentMonthlyText.runExplanation}` : "";
-    return `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${currentMonthlyText.summary || ""}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nVECKOVIS REDOGÖRELSE\n${details}\n`;
+    return `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${summaryOverride || currentMonthlyText.summary || ""}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nVECKOVIS REDOGÖRELSE\n${details}\n`;
   }
 
   function downloadMonthlyReport() {
     if (!monthEntries.length || !currentMonthlyText.summary) return;
-    downloadFile(`tidrapport-${selectedMonth}.txt`, monthlyReportText(), "text/plain;charset=utf-8");
+    downloadFile("Månad tidrapport.txt", monthlyReportText(), "text/plain;charset=utf-8");
+  }
+
+  async function confirmMonthReportDownload() {
+    setReportPromptOpen(false);
+    const summary = currentMonthlyText.summary || await generate("summary");
+    if (summary) downloadFile("Månad tidrapport.txt", monthlyReportText(summary), "text/plain;charset=utf-8");
   }
 
   async function copyMonthlyReport() {
@@ -381,10 +398,10 @@ export function WorklogApp() {
     setNotice("All lokal användardata är rensad. Du kan börja om från början.");
   }
 
-  async function generate(kind: "summary" | "run-explanation") {
+  async function generate(kind: "summary" | "run-explanation"): Promise<string | null> {
     const runProjectIds = new Set(projects.filter((project) => project.countsAsRun).map((project) => project.id));
     const source = kind === "run-explanation" ? monthEntries.filter((entry) => runProjectIds.has(entry.projectId)) : monthEntries;
-    if (!source.length) { setNotice("Det finns inga poster att sammanfatta."); return; }
+    if (!source.length) { setNotice("Det finns inga poster att sammanfatta."); return null; }
     setBusy(true); setNotice("");
     try {
       const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
@@ -394,7 +411,8 @@ export function WorklogApp() {
       if (!response.ok) throw new Error(data.error);
       const field = kind === "summary" ? "summary" : "runExplanation";
       setMonthlyTexts((current) => ({ ...current, [selectedMonth]: { ...current[selectedMonth], [field]: data.text, generatedAt: new Date().toISOString() } }));
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Kunde inte generera texten."); }
+      return data.text;
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Kunde inte generera texten."); return null; }
     finally { setBusy(false); }
   }
 
@@ -485,6 +503,7 @@ export function WorklogApp() {
         <MobileNav active={tab === "projects"} onClick={() => setTab("projects")} icon={<Settings2 size={20} />}>Projekt</MobileNav>
       </nav>
       <input ref={importRef} type="file" accept="application/json" className="hidden" onChange={(event) => importBackup(event.target.files?.[0])} />
+      {reportPromptOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="report-prompt-title"><div className="w-full max-w-md rounded-2xl border border-[#34443a] bg-[#18221d] p-6 shadow-2xl"><h2 id="report-prompt-title" className="text-xl font-semibold">Månadens rapport är redo</h2><p className="mt-3 text-sm leading-6 text-[#aab8ae]">Det är sista vardagen i månaden. Vill du generera en sammanfattning och ladda ner hela tidrapporten?</p><div className="mt-6 flex justify-end gap-3"><button onClick={() => setReportPromptOpen(false)} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#aab8ae]">Inte nu</button><button onClick={confirmMonthReportDownload} disabled={busy} className="focus-ring rounded-xl bg-[#c9f270] px-4 py-2.5 text-sm font-semibold text-[#173f2d] disabled:opacity-50">Ja, generera och ladda ner</button></div></div></div>}
     </div>
   );
 }
