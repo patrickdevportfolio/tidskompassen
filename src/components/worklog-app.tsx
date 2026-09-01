@@ -136,17 +136,15 @@ export function WorklogApp() {
     let savedEntries: WorkEntry[] | null = null;
     let savedProjects: Project[] | null = null;
     let savedLearning: LearningExample[] | null = null;
-    let savedMonthlyTexts: MonthlyTexts | null = null;
     let loadError = false;
     try {
       const entryText = localStorage.getItem(ENTRY_KEY);
       const projectText = localStorage.getItem(PROJECT_KEY);
       const learningText = localStorage.getItem(LEARNING_KEY);
-      const monthlyText = localStorage.getItem(MONTHLY_TEXT_KEY);
       if (entryText) savedEntries = JSON.parse(entryText);
       if (projectText) savedProjects = JSON.parse(projectText);
       if (learningText) savedLearning = JSON.parse(learningText);
-      if (monthlyText) savedMonthlyTexts = JSON.parse(monthlyText);
+      localStorage.removeItem(MONTHLY_TEXT_KEY);
       if (localStorage.getItem(PROJECT_RULES_MIGRATION_KEY) !== "done") {
         savedEntries = savedEntries?.map((entry) => ({ ...entry, projectId: canonicalProjectId(entry.projectId) })) || null;
         savedLearning = savedLearning?.map((example) => ({ ...example, projectId: canonicalProjectId(example.projectId) })) || null;
@@ -158,7 +156,6 @@ export function WorklogApp() {
       if (savedEntries) setEntries(savedEntries);
       if (savedProjects) setProjects(savedProjects);
       if (savedLearning) setLearningExamples(savedLearning);
-      if (savedMonthlyTexts) setMonthlyTexts(savedMonthlyTexts);
       if (loadError) setNotice("Kunde inte läsa sparad lokal data.");
       setLoaded(true);
     });
@@ -167,7 +164,6 @@ export function WorklogApp() {
   useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(LEARNING_KEY, JSON.stringify(learningExamples)); }, [learningExamples, loaded]);
-  useEffect(() => { if (loaded) localStorage.setItem(MONTHLY_TEXT_KEY, JSON.stringify(monthlyTexts)); }, [monthlyTexts, loaded]);
 
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
@@ -439,7 +435,7 @@ export function WorklogApp() {
                   <button onClick={interpret} disabled={busy || !input.trim()} className="focus-ring flex items-center gap-2 rounded-xl bg-[#c9f270] px-5 py-3 text-sm font-semibold text-[#173f2d] transition hover:bg-[#d9ff8c] disabled:opacity-45"><Sparkles size={17} />{busy ? "Arbetar…" : "Tolka med AI"}</button>
                   <button onClick={manualEntry} className="focus-ring ml-auto flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-white/70 hover:text-white"><Plus size={17} /> Lägg till manuellt</button>
                 </div>
-                {promptHistory.length > 0 && <div className="mt-5 space-y-2 border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
+                {promptHistory.length > 0 && <div className="mt-5 max-w-full space-y-2 overflow-hidden border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex min-w-0 max-w-full items-center gap-3 overflow-hidden rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
               </div>
 
               {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} runWarning={previewRunWarning} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
