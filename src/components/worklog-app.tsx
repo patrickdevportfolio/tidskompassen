@@ -11,6 +11,9 @@ const ENTRY_KEY = "tidskompassen.entries.v1";
 const PROJECT_KEY = "tidskompassen.projects.v1";
 const LEARNING_KEY = "tidskompassen.learning.v1";
 const MONTHLY_TEXT_KEY = "tidskompassen.monthly-texts.v1";
+const RUN_LIMIT_MIGRATION_KEY = "tidskompassen.run-limit-20.v1";
+const RUN_LIMIT = 20;
+const OTHER_PROJECTS_TARGET = 80;
 type Tab = "overview" | "history" | "projects";
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
@@ -87,6 +90,10 @@ export function WorklogApp() {
       if (projectText) savedProjects = JSON.parse(projectText);
       if (learningText) savedLearning = JSON.parse(learningText);
       if (monthlyText) savedMonthlyTexts = JSON.parse(monthlyText);
+      if (localStorage.getItem(RUN_LIMIT_MIGRATION_KEY) !== "done") {
+        savedProjects = (savedProjects || defaultProjects).map((project) => project.id === "app-core-run" ? { ...project, maxShare: RUN_LIMIT } : project);
+        localStorage.setItem(RUN_LIMIT_MIGRATION_KEY, "done");
+      }
     } catch { loadError = true; }
     queueMicrotask(() => {
       if (savedEntries) setEntries(savedEntries);
@@ -115,6 +122,9 @@ export function WorklogApp() {
     return [...grouped.entries()];
   }, [monthEntries]);
   const runStat = stats.find((item) => item.id === "app-core-run");
+  const runShare = runStat?.share || 0;
+  const otherProjectsShare = totalHours ? Math.max(0, 100 - runShare) : 0;
+  const runOverLimit = runShare > RUN_LIMIT;
   const currentMonthlyText = monthlyTexts[selectedMonth] || {};
   const hasLocalData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects), [entries.length, learningExamples.length, monthlyTexts, projects]);
 
@@ -200,7 +210,8 @@ export function WorklogApp() {
     try {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data.entries) || !Array.isArray(data.projects)) throw new Error();
-      setEntries(data.entries); setProjects(data.projects); setNotice("Backup importerad och återställd.");
+      const restoredProjects = data.projects.map((project: Project) => project.id === "app-core-run" ? { ...project, maxShare: RUN_LIMIT } : project);
+      setEntries(data.entries); setProjects(restoredProjects); setNotice("Backup importerad och återställd. Run-gränsen är 20 %.");
       if (Array.isArray(data.learningExamples)) setLearningExamples(data.learningExamples);
       else setLearningExamples([]);
       if (data.monthlyTexts && typeof data.monthlyTexts === "object") setMonthlyTexts(data.monthlyTexts);
@@ -313,10 +324,10 @@ export function WorklogApp() {
                 {totalHours === 0 && <EmptyState />}
                 {totalHours > 0 && <div className="mt-6 grid gap-3 sm:grid-cols-2">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} className="flex items-center justify-between rounded-xl bg-[#f7f9f5] px-4 py-3 text-sm"><span className="flex items-center gap-2"><i className="size-2 rounded-full" style={{ background: item.color }} />{item.name}</span><strong>{round(item.share)} %</strong></div>)}</div>}
               </div>
-              <div className={`rounded-[1.5rem] border p-6 shadow-sm ${runStat && runStat.share > 25 ? "border-amber-200 bg-amber-50" : "border-[#dfe7dc] bg-white"}`}>
-                <div className="flex items-start justify-between"><div><p className="text-sm text-[#66746d]">App Core – Run</p><h2 className="mt-1 text-3xl font-semibold">{round(runStat?.share || 0)} %</h2></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${(runStat?.share || 0) > 25 ? "bg-red-100 text-red-700" : (runStat?.share || 0) >= 20 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{(runStat?.share || 0) > 25 ? "Över gräns" : "Inom gräns"}</span></div>
-                <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-[#176f4c]" style={{ width: `${Math.min(100, (runStat?.share || 0) * 4)}%` }} /></div>
-                <p className="mt-2 text-xs text-[#66746d]">Gräns: 25 %</p>
+              <div className={`rounded-[1.5rem] border p-6 shadow-sm ${runOverLimit ? "border-red-200 bg-red-50" : "border-[#dfe7dc] bg-white"}`}>
+                <div className="flex items-start justify-between"><div><p className="text-sm text-[#66746d]">App Core – Run</p><h2 className="mt-1 text-3xl font-semibold">{round(runShare)} %</h2></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${runOverLimit ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>{runOverLimit ? "Över gräns" : "Inom gräns"}</span></div>
+                <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className={`h-full rounded-full ${runOverLimit ? "bg-red-600" : "bg-[#176f4c]"}`} style={{ width: `${Math.min(100, (runShare / RUN_LIMIT) * 100)}%` }} /></div>
+                <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-[#66746d]"><span>Högst {RUN_LIMIT} % Run</span><span>Övriga projekt: {round(otherProjectsShare)} % · mål minst {OTHER_PROJECTS_TARGET} %</span></div>
                 <button onClick={() => generate("run-explanation")} disabled={busy || !runStat?.hours} className="focus-ring mt-5 flex items-center gap-2 text-sm font-semibold text-[#176f4c] disabled:opacity-40"><Sparkles size={16} /> Generera förklaring</button>
                 {currentMonthlyText.runExplanation && <div className="mt-4 rounded-xl bg-white/70 p-4 text-sm leading-6"><p>{currentMonthlyText.runExplanation}</p><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.runExplanation || "")} className="focus-ring mt-3 flex items-center gap-2 font-semibold text-[#176f4c]"><Copy size={14} /> Kopiera</button></div>}
               </div>
@@ -398,7 +409,7 @@ function Projects({ projects, learningExamples, hasLocalData, resetArmed, onChan
   const update = (index: number, patch: Partial<Project>) => onChange(projects.map((project, itemIndex) => itemIndex === index ? { ...project, ...patch } : project));
   return <section className="animate-rise">
     <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Varje post som du bekräftar blir dessutom ett lokalt exempel som hjälper Tidskompassen att välja rätt nästa gång.</p></div>
-    <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project, index) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><input aria-label="Projektfärg" type="color" value={project.color} onChange={(event) => update(index, { color: event.target.value })} className="size-9 cursor-pointer rounded-lg border-0 bg-transparent" /><input aria-label="Projektnamn" value={project.name} onChange={(event) => update(index, { name: event.target.value })} className="focus-ring min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1 font-semibold hover:border-[#dfe7dc] focus:border-[#ccd8ce]" /></div><textarea aria-label="Projektbeskrivning" value={project.description} onChange={(event) => update(index, { description: event.target.value })} rows={3} className="focus-ring mt-4 w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f7f9f5] p-3 text-sm leading-6" />{project.id === "app-core-run" && <label className="mt-4 flex items-center justify-between text-sm"><span className="text-[#66746d]">Maxandel</span><span><input aria-label="Maxandel" type="number" min="1" max="100" value={project.maxShare || 25} onChange={(event) => update(index, { maxShare: Number(event.target.value) })} className="focus-ring w-16 rounded-lg border border-[#dfe7dc] px-2 py-1 text-right" /> %</span></label>}</article>)}</div>
+    <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project, index) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><input aria-label="Projektfärg" type="color" value={project.color} onChange={(event) => update(index, { color: event.target.value })} className="size-9 cursor-pointer rounded-lg border-0 bg-transparent" /><input aria-label="Projektnamn" value={project.name} onChange={(event) => update(index, { name: event.target.value })} className="focus-ring min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1 font-semibold hover:border-[#dfe7dc] focus:border-[#ccd8ce]" /></div><textarea aria-label="Projektbeskrivning" value={project.description} onChange={(event) => update(index, { description: event.target.value })} rows={3} className="focus-ring mt-4 w-full resize-none rounded-xl border border-[#dfe7dc] bg-[#f7f9f5] p-3 text-sm leading-6" />{project.id === "app-core-run" && <div className="mt-4 flex items-center justify-between rounded-xl bg-[#f7f9f5] px-3 py-2 text-sm"><span className="text-[#66746d]">Fast fördelningsregel</span><strong>{RUN_LIMIT} % Run / {OTHER_PROJECTS_TARGET} % övrigt</strong></div>}</article>)}</div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel, bara i den här webbläsaren.</p></div></div>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Rensa alla</button>}</div>
       {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du trycker “Ja, bekräfta” börjar den lokala inlärningen.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}

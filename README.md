@@ -6,7 +6,7 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 
 - Enkel serverkontrollerad inloggning med signerad HttpOnly-cookie
 - Månadsöversikt och projektprocent
-- App Core – Run-varning vid 25 procent
+- App Core – Run-varning över 20 procent, med mål om minst 80 procent på övriga projekt
 - Text- och mikrofoninmatning
 - Obligatoriskt “Stämmer det här?”-steg innan en post sparas
 - Lokal inlärning från varje bekräftad projektklassificering
