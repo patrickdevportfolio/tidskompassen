@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
 :root {
-  --ink: #17231d;
-  --muted: #66746d;
-  --paper: #f4f7f1;
-  --card: #ffffff;
-  --line: #dfe7dc;
+  --ink: #edf4ee;
+  --muted: #aab8ae;
+  --paper: #0d1511;
+  --card: #18221d;
+  --line: #34443a;
   --accent: #176f4c;
   --accent-dark: #0d5136;
   --lime: #c9f270;
@@ -19,11 +19,11 @@
 }
 
 * { box-sizing: border-box; }
-html { background: var(--paper); }
+html { background: var(--paper); color-scheme: dark; }
 body {
   min-height: 100vh;
   margin: 0;
-  background: radial-gradient(circle at 12% 0%, rgba(201, 242, 112, .2), transparent 26rem), var(--paper);
+  background: radial-gradient(circle at 12% 0%, rgba(85, 128, 71, .2), transparent 26rem), var(--paper);
   color: var(--ink);
   font-family: Arial, Helvetica, sans-serif;
 }
@@ -31,6 +31,24 @@ button, input, textarea, select { font: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
 ::selection { background: var(--lime); color: var(--ink); }
 .focus-ring:focus-visible { outline: 3px solid rgba(23, 111, 76, .25); outline-offset: 2px; }
+
+/* The app uses utility color classes throughout; these overrides keep every view dark. */
+[class~="bg-white"] { background-color: #18221d !important; }
+[class~="bg-[#f4f7f1]"] { background-color: #0d1511 !important; }
+[class*="bg-[#f4f7f1]/"] { background-color: rgba(13, 21, 17, .92) !important; }
+[class="bg-white/95"] { background-color: rgba(24, 34, 29, .95) !important; }
+[class="bg-white/70"] { background-color: rgba(32, 45, 37, .82) !important; }
+[class~="bg-[#f7f9f5]"] { background-color: #202d25 !important; }
+[class~="bg-[#f1f5ef]"] { background-color: #26372c !important; }
+[class~="bg-[#eaf4e8]"] { background-color: #203c2b !important; }
+[class~="bg-[#edf2eb]"] { background-color: #29382f !important; }
+[class~="border-[#dfe7dc]"] { border-color: #34443a !important; }
+[class~="border-[#ccd8ce]"] { border-color: #4a5e50 !important; }
+[class~="border-[#d7e0d7]"] { border-color: #4a5e50 !important; }
+[class~="text-[#17231d]"] { color: #edf4ee !important; }
+[class~="text-[#66746d]"] { color: #aab8ae !important; }
+[class~="text-[#4d5c54]"] { color: #c4d0c7 !important; }
+input, textarea, select { color-scheme: dark; }
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(8px); }
