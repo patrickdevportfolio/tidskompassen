@@ -36,8 +36,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 [class~="bg-white"] { background-color: #18221d !important; }
 [class~="bg-[#f4f7f1]"] { background-color: #0d1511 !important; }
 [class*="bg-[#f4f7f1]/"] { background-color: rgba(13, 21, 17, .92) !important; }
-[class="bg-white/95"] { background-color: rgba(24, 34, 29, .95) !important; }
-[class="bg-white/70"] { background-color: rgba(32, 45, 37, .82) !important; }
+[class~="bg-white/95"] { background-color: rgba(24, 34, 29, .95) !important; }
+[class~="bg-white/70"] { background-color: rgba(32, 45, 37, .82) !important; }
+[class~="bg-white/85"] { background-color: rgba(18, 29, 23, .96) !important; }
 [class~="bg-[#f7f9f5]"] { background-color: #202d25 !important; }
 [class~="bg-[#f1f5ef]"] { background-color: #26372c !important; }
 [class~="bg-[#eaf4e8]"] { background-color: #203c2b !important; }
