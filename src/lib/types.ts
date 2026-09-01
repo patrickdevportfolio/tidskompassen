@@ -2,6 +2,7 @@ export type Project = {
   id: string;
   name: string;
   description: string;
+  countsAsRun?: boolean;
   maxShare?: number;
   color: string;
 };
@@ -32,8 +33,14 @@ export type MonthlyText = {
 export type MonthlyTexts = Record<string, MonthlyText>;
 
 export const defaultProjects: Project[] = [
-  { id: "app-core-run", name: "App Core – Run", description: "Appbuggar, goalie, incidenter, support och generell felsökning.", maxShare: 20, color: "#176f4c" },
-  { id: "new-markets", name: "New Markets", description: "Finland, nya marknader, registration och marknadslanseringar.", color: "#486fc2" },
-  { id: "aml", name: "AML", description: "AML-, KYC- och relaterat compliancearbete.", color: "#8b5bb5" },
-  { id: "other", name: "Övrigt", description: "Möten, administration och annat arbete.", color: "#d68a31" },
+  { id: "app-core-run-release", name: "App Core Run › Release", description: "Allt arbete kring releaser av appen: genomförande, releasekonflikter, problem som måste lösas och frågor som måste besvaras inför eller under en release.", countsAsRun: true, maxShare: 20, color: "#176f4c" },
+  { id: "app-core-run-lifecycle", name: "App Core Run › Lifecycle management", description: "Buggar samt möten, utveckling, support och övrigt arbete som inte hör hemma i ett namngivet projekt.", countsAsRun: true, maxShare: 20, color: "#3d8b68" },
+  { id: "aml", name: "AML", description: "Allt arbete som uttryckligen hör till AML-projektet, inklusive AML-, KYC- och relaterat compliancearbete.", color: "#8b5bb5" },
+  { id: "new-markets-strong-indicator", name: "New Markets › Strong Indicator", description: "Allt som rör den finska marknaden, inklusive finsk inloggning och FTN.", color: "#486fc2" },
 ];
+
+export function canonicalProjectId(projectId: string) {
+  if (projectId === "app-core-run" || projectId === "other") return "app-core-run-lifecycle";
+  if (projectId === "new-markets") return "new-markets-strong-indicator";
+  return defaultProjects.some((project) => project.id === projectId) ? projectId : "app-core-run-lifecycle";
+}

@@ -6,7 +6,8 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 
 - Enkel serverkontrollerad inloggning med signerad HttpOnly-cookie
 - Månadsöversikt och projektprocent
-- App Core – Run-varning över 20 procent, med mål om minst 80 procent på övriga projekt
+- App Core Run › Release och Lifecycle management räknas tillsammans mot Run-gränsen på 20 procent
+- AML samt New Markets › Strong Indicator (Finland och FTN) har fasta AI-regler
 - Text- och mikrofoninmatning
 - Obligatoriskt “Stämmer det här?”-steg innan en post sparas
 - Lokal inlärning från varje bekräftad projektklassificering
@@ -17,7 +18,7 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Säker “Rensa och börja om”-funktion
 - Förberedda server-routes för AI-tolkning och sammanfattning
 
-AI-routes är avsiktligt avstängda i repot. Ingen arbetstext skickas till en extern tjänst förrän dataöverföringen uttryckligen har godkänts och providern har kopplats in.
+AI-routes använder OpenAI Responses API från servern. Arbetstext skickas endast när användaren aktivt väljer att tolka eller generera en sammanfattning.
 
 ## Bekräftelse och lokal inlärning
 

@@ -1,6 +1,53 @@
-export async function POST() {
-  return Response.json(
-    { error: "AI-kopplingen är inte aktiverad ännu. Lägg till en godkänd AI-provider i denna server-route." },
-    { status: 503 },
-  );
+import OpenAI from "openai";
+import { zodTextFormat } from "openai/helpers/zod";
+import { z } from "zod";
+import { defaultProjects } from "@/lib/types";
+
+export const runtime = "nodejs";
+
+const projectIds = defaultProjects.map((project) => project.id) as [string, ...string[]];
+const requestSchema = z.object({ text: z.string().trim().min(1).max(8_000), today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+const resultSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  entries: z.array(z.object({
+    projectId: z.enum(projectIds),
+    hours: z.number().positive().max(24),
+    description: z.string().trim().min(1).max(500),
+  })).min(1).max(20),
+});
+const projectRules = defaultProjects.map((project) => `- ${project.id} (${project.name}): ${project.description}`).join("\n");
+
+export async function POST(request: Request) {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) return Response.json({ error: "OPENAI_API_KEY saknas på servern." }, { status: 503 });
+
+  try {
+    const body = requestSchema.parse(await request.json());
+    const client = new OpenAI({ apiKey });
+    const response = await client.responses.parse({
+      model: process.env.AI_MODEL || "gpt-4o-mini",
+      store: false,
+      instructions: `Du tolkar en svensk arbetsbeskrivning till tidsposter. Dela upp tiden mellan projekten utifrån det användaren faktiskt beskriver. Försök aldrig justera utfallet för att nå 20/80-målet; målet används endast för uppföljning.
+
+Fasta projektregler:
+${projectRules}
+
+Prioritering vid överlapp:
+1. Uttryckligt AML-arbete klassas som AML.
+2. Allt som rör Finland, finska marknaden eller FTN klassas som New Markets › Strong Indicator.
+3. Releasearbete, releaseproblem, releasekonflikter och releasefrågor klassas som App Core Run › Release.
+4. Buggar och arbete som inte tydligt passar ett namngivet projekt klassas som App Core Run › Lifecycle management.
+
+Behåll sakliga, korta beskrivningar. Använd angivna tider. Om flera aktiviteter och tider anges, skapa flera poster. Tolka relativa datum med dagens datum som referens: ${body.today}.`,
+      input: body.text,
+      text: { format: zodTextFormat(resultSchema, "interpreted_work_log") },
+    });
+
+    if (!response.output_parsed) throw new Error("Modellen returnerade inget strukturerat svar.");
+    return Response.json(response.output_parsed);
+  } catch (error) {
+    console.error("AI interpretation failed", error);
+    if (error instanceof z.ZodError) return Response.json({ error: "Kontrollera texten och försök igen." }, { status: 400 });
+    return Response.json({ error: "AI-tolkningen misslyckades. Kontrollera API-nyckel, modell och saldo." }, { status: 502 });
+  }
 }
