@@ -38,7 +38,9 @@ Prioritering vid överlapp:
 3. Releasearbete, releaseproblem, releasekonflikter och releasefrågor klassas som App Core Run › Release.
 4. Buggar och arbete som inte tydligt passar ett namngivet projekt klassas som App Core Run › Lifecycle management.
 
-Behåll sakliga, korta beskrivningar. Använd angivna tider. Om flera aktiviteter och tider anges, skapa flera poster. Tolka relativa datum med dagens datum som referens: ${body.today}.`,
+Tidsregel: "hela dagen", "heldag" och "en hel arbetsdag" betyder alltid totalt 7,5 timmar, om användaren inte uttryckligen anger en annan tid. Om en heldag innehåller flera aktiviteter utan separata tider ska de fördelas rimligt men tillsammans bli exakt 7,5 timmar.
+
+Meddelanden märkta som Meddelande 2, 3 och så vidare är tillägg eller rättelser till samma pågående underlag. Tolka hela konversationen som en gemensam arbetsrapport. Behåll sakliga, korta beskrivningar. Använd angivna tider. Om flera aktiviteter och tider anges, skapa flera poster. Tolka relativa datum med dagens datum som referens: ${body.today}.`,
       input: body.text,
       text: { format: zodTextFormat(resultSchema, "interpreted_work_log") },
     });

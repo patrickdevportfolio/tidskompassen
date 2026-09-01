@@ -107,6 +107,7 @@ export function WorklogApp() {
   const [tab, setTab] = useState<Tab>("overview");
   const [selectedMonth, setSelectedMonth] = useState(monthKey());
   const [input, setInput] = useState("");
+  const [promptHistory, setPromptHistory] = useState<string[]>([]);
   const [preview, setPreview] = useState<InterpretedEntry[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -177,12 +178,16 @@ export function WorklogApp() {
   }
 
   async function interpret() {
-    if (!input.trim()) return;
+    const prompt = input.trim();
+    if (!prompt) return;
+    const conversation = [...promptHistory, prompt];
+    setPromptHistory(conversation);
+    setInput("");
     setBusy(true); setNotice("");
     try {
       const response = await fetch("/api/interpret", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: input, today: todayIso(), projects: projects.map(({ id, name, description }) => ({ id, name, description })) }),
+        body: JSON.stringify({ text: conversation.map((message, index) => `Meddelande ${index + 1}: ${message}`).join("\n\n"), today: todayIso() }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Tolkningen misslyckades.");
@@ -197,11 +202,13 @@ export function WorklogApp() {
 
   function manualEntry() {
     setEditingId(null);
+    setPromptHistory([]);
     setPreview([{ date: todayIso(), projectId: projects[0]?.id || "other", hours: 1, description: "" }]);
   }
 
   function editEntry(entry: WorkEntry) {
     setEditingId(entry.id);
+    setPromptHistory([]);
     setPreview([{ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }]);
     setTab("overview");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -228,7 +235,7 @@ export function WorklogApp() {
       }
       return next.slice(0, 100);
     });
-    setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput("");
+    setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput(""); setPromptHistory([]);
     setNotice("Bekräftat och sparat. Tidskompassen lär sig av ditt val till nästa gång.");
   }
 
@@ -302,6 +309,7 @@ export function WorklogApp() {
     setPreview(null);
     setEditingId(null);
     setInput("");
+    setPromptHistory([]);
     setSelectedMonth(monthKey());
     setResetArmed(false);
     setNotice("All lokal användardata är rensad. Du kan börja om från början.");
@@ -361,9 +369,12 @@ export function WorklogApp() {
                   <button onClick={interpret} disabled={busy || !input.trim()} className="focus-ring flex items-center gap-2 rounded-xl bg-[#c9f270] px-5 py-3 text-sm font-semibold text-[#173f2d] transition hover:bg-[#d9ff8c] disabled:opacity-45"><Sparkles size={17} />{busy ? "Arbetar…" : "Tolka med AI"}</button>
                   <button onClick={manualEntry} className="focus-ring ml-auto flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-white/70 hover:text-white"><Plus size={17} /> Lägg till manuellt</button>
                 </div>
+                {promptHistory.length > 0 && <div className="mt-5 space-y-2 border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
               </div>
 
-              <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8">
+              {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
+
+              <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
                 <div className="mt-2 flex items-end gap-2"><strong className="text-5xl font-semibold tracking-[-.05em]">{round(totalHours)}</strong><span className="pb-1 text-[#66746d]">timmar</span></div>
                 <div className="mt-7 space-y-4">
@@ -371,8 +382,6 @@ export function WorklogApp() {
                 </div>
               </div>
             </section>
-
-            {preview && <PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} />}
 
             <section className="mt-7 grid gap-5 lg:grid-cols-[1fr_.8fr]">
               <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">

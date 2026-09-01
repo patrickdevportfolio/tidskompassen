@@ -9,6 +9,8 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - App Core Run › Release och Lifecycle management räknas tillsammans mot Run-gränsen på 20 procent
 - AML samt New Markets › Strong Indicator (Finland och FTN) har fasta AI-regler
 - Text- och mikrofoninmatning
+- Pågående, återställningsbar promptkonversation som rensas först vid bekräftelse
+- Heldag tolkas som 7,5 timmar
 - Obligatoriskt “Stämmer det här?”-steg innan en post sparas
 - Lokal inlärning från varje bekräftad projektklassificering
 - Manuell registrering, redigering och borttagning
