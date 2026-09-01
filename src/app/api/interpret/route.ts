@@ -40,7 +40,7 @@ ${projectRules}
 
 Prioritering vid överlapp:
 1. Uttryckligt AML-arbete klassas som AML.
-2. Allt som rör Finland, finska marknaden eller FTN klassas som New Markets › Strong Indicator.
+2. Allt som rör Finland, finska marknaden eller FTN klassas som New Markets › Strong Identification.
 3. Komponenter i kod, designsystem och Storybook-stories klassas som Designsystem.
 4. Pushnotiser, push notifications eller notiser i hästappen eller någon annan appdel klassas som Push notiser.
 5. Releasearbete, releaseproblem, releasekonflikter och releasefrågor klassas som App Core Run › Release.

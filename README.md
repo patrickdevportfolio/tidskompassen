@@ -8,7 +8,7 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Månadsöversikt och projektprocent
 - Månadskapacitet baserad på 7,5 timmar per vardag och Run-andel beräknad mot hela månadens planerade tid
 - App Core Run › Release och Lifecycle management räknas tillsammans mot Run-gränsen på 20 procent
-- AML samt New Markets › Strong Indicator (Finland och FTN) har fasta AI-regler
+- AML samt New Markets › Strong Identification (Finland och FTN) har fasta AI-regler
 - Designsystem (kodkomponenter och Storybook) samt Push notiser (hästappen och övriga appen) har fasta AI-regler
 - Text- och mikrofoninmatning
 - Pågående, återställningsbar promptkonversation som rensas först vid bekräftelse
