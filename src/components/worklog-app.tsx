@@ -180,6 +180,7 @@ export function WorklogApp() {
     [...monthEntries].sort((a, b) => b.date.localeCompare(a.date)).forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) || []), entry]));
     return [...grouped.entries()];
   }, [monthEntries]);
+  const runProjectIds = useMemo(() => new Set(projects.filter((project) => project.countsAsRun).map((project) => project.id)), [projects]);
   const runHours = stats.filter((item) => item.countsAsRun).reduce((sum, item) => sum + item.hours, 0);
   const monthWeekdays = weekdaysInMonth(selectedMonth);
   const plannedMonthHours = monthWeekdays * HOURS_PER_WEEKDAY;
@@ -188,6 +189,20 @@ export function WorklogApp() {
   const remainingRunHours = runBudgetHours - runHours;
   const runShareOfMonth = plannedMonthHours ? (runHours / plannedMonthHours) * 100 : 0;
   const runOverLimit = remainingRunHours < 0;
+  const runAdvice = runOverLimit
+    ? "Run är redan över 20 %. Välj ett annat projekt där det passar innan du bekräftar mer tid."
+    : runShareOfMonth >= 15
+      ? "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället?"
+      : null;
+  const currentRunHoursWithoutEditing = entries.filter((entry) => entry.id !== editingId && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
+  const previewRunHours = preview?.filter((entry) => runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + Number(entry.hours || 0), 0) || 0;
+  const projectedRunHours = currentRunHoursWithoutEditing + previewRunHours;
+  const projectedRunShare = plannedMonthHours ? (projectedRunHours / plannedMonthHours) * 100 : 0;
+  const previewRunWarning = preview && projectedRunShare >= 15
+    ? projectedRunShare >= RUN_LIMIT
+      ? "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället? Bekräftelsen stoppas om Run går över 20 %."
+      : "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället?"
+    : null;
   const currentMonthlyText = monthlyTexts[selectedMonth] || {};
   const hasLocalData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects), [entries.length, learningExamples.length, monthlyTexts, projects]);
 
@@ -253,6 +268,11 @@ export function WorklogApp() {
     const overfullDay = [...dailyTotals.entries()].find(([date, hours]) => previewDates.has(date) && hours > HOURS_PER_WEEKDAY + 0.001);
     if (overfullDay) {
       setNotice(`${dayLabel(overfullDay[0])} blir ${round(overfullDay[1])} timmar. En arbetsdag får högst vara ${HOURS_PER_WEEKDAY} timmar.`); return;
+    }
+    const currentRunHours = entries.filter((entry) => entry.id !== editingId && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
+    const proposedRunHours = currentRunHours + preview.filter((entry) => runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
+    if (proposedRunHours > runBudgetHours + 0.001) {
+      setNotice(`Det här skulle ta Core Run över ${RUN_LIMIT} % av månadens planerade tid. Välj ett annat projekt i bekräftelserutan.`); return;
     }
     if (editingId && preview.length === 1) {
       setEntries((current) => current.map((entry) => entry.id === editingId ? { ...preview[0], id: editingId } : entry));
@@ -409,7 +429,7 @@ export function WorklogApp() {
                 {promptHistory.length > 0 && <div className="mt-5 space-y-2 border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
               </div>
 
-              {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
+              {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} runWarning={previewRunWarning} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
 
               <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
@@ -433,6 +453,7 @@ export function WorklogApp() {
                 <div className="flex items-start justify-between gap-3"><div><p className="text-sm text-[#66746d]">App Core – Run av hela månaden</p><h2 className="mt-1 text-3xl font-semibold">{round(runShareOfMonth)} %</h2><p className="mt-1 text-xs text-[#66746d]">{round(runHours)} av maximalt {round(runBudgetHours)} h</p></div><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${runOverLimit ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>{runOverLimit ? "Över budget" : "Inom budget"}</span></div>
                 <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className={`h-full rounded-full ${runOverLimit ? "bg-red-600" : "bg-[#176f4c]"}`} style={{ width: `${Math.min(100, runBudgetHours ? (runHours / runBudgetHours) * 100 : 0)}%` }} /></div>
                 <div className="mt-3 rounded-xl bg-black/[.035] p-3 text-sm"><strong className={runOverLimit ? "text-red-700" : "text-[#176f4c]"}>{runOverLimit ? `${round(Math.abs(remainingRunHours))} h över Run-budgeten` : `${round(remainingRunHours)} h Run kvar`}</strong><p className="mt-1 text-xs leading-5 text-[#66746d]">Totalt återstår {round(remainingMonthHours)} h att logga i månaden. Run får vara högst {RUN_LIMIT} % av {round(plannedMonthHours)} h.</p></div>
+                {runAdvice && <div className={`mt-4 rounded-xl p-4 text-sm leading-6 ${runOverLimit ? "bg-red-100 text-red-800" : "bg-amber-50 text-amber-900"}`}><p className="font-semibold">Run-varning</p><p className="mt-1">{runAdvice}</p></div>}
                 <button onClick={() => generate("run-explanation")} disabled={busy || !runHours} className="focus-ring mt-5 flex items-center gap-2 text-sm font-semibold text-[#176f4c] disabled:opacity-40"><Sparkles size={16} /> Generera förklaring</button>
                 {currentMonthlyText.runExplanation && <div className="mt-4 rounded-xl bg-white/70 p-4 text-sm leading-6"><p>{currentMonthlyText.runExplanation}</p><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.runExplanation || "")} className="focus-ring mt-3 flex items-center gap-2 font-semibold text-[#176f4c]"><Copy size={14} /> Kopiera</button></div>}
               </div>
@@ -478,7 +499,7 @@ function StatBar({ item }: { item: Project & { hours: number; share: number } })
   return <div><div className="mb-1.5 flex items-center justify-between text-sm"><span>{item.name}</span><span className="text-[#66746d]"><strong className="text-[#17231d]">{round(item.hours)} h</strong> · {round(item.share)} %</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full transition-all" style={{ width: `${item.share}%`, background: item.color }} /></div></div>;
 }
 
-function PreviewCard({ entries, projects, editing, usage, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
+function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; runWarning: string | null; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
   const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
   const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
   return <section className="mt-7 animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
@@ -490,6 +511,7 @@ function PreviewCard({ entries, projects, editing, usage, onChange, onCancel, on
       </div>
       <div className="shrink-0 text-right"><span className="inline-block rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>{usage && <div className="mt-2"><p className="text-xs font-semibold text-[#176f4c]">AI-kostnad: {usage.estimatedCostUsd === null ? "pris saknas" : `≈ ${formatUsd(usage.estimatedCostUsd)}`}</p><p className="mt-0.5 text-[11px] text-[#7b8982]">{usage.calls} {usage.calls === 1 ? "anrop" : "anrop"} · {usage.inputTokens} in / {usage.outputTokens} ut · {usage.model}</p></div>}</div>
     </div>
+    {runWarning && <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900"><p className="font-semibold">Run-varning</p><p className="mt-1">{runWarning}</p></div>}
     <div className="mt-5 space-y-4">{entries.map((entry, index) => <div key={index} className="grid gap-3 rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_1fr_90px_auto]">
       <input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
       <select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
