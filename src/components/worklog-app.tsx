@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArchiveRestore, Brain, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download,
-  FileDown, FileText, LayoutDashboard, LogOut, Mic, Pencil, Plus, RotateCcw, Settings2, Sparkles, Square, Trash2, Upload,
+  FileDown, FileText, LayoutDashboard, LogOut, Mic, Pencil, RotateCcw, Settings2, Sparkles, Square, Trash2, Upload,
 } from "lucide-react";
 import { canonicalProjectId, defaultProjects, type InterpretedEntry, type LearningExample, type MonthlyTexts, type Project, type WorkEntry } from "@/lib/types";
 
@@ -241,13 +241,6 @@ export function WorklogApp() {
     finally { setBusy(false); }
   }
 
-  function manualEntry() {
-    setEditingId(null);
-    setPromptHistory([]);
-    setAiUsage(null);
-    setPreview([{ date: todayIso(), projectId: projects[0]?.id || "other", hours: 1, description: "" }]);
-  }
-
   function editEntry(entry: WorkEntry) {
     setEditingId(entry.id);
     setPromptHistory([]);
@@ -424,7 +417,6 @@ export function WorklogApp() {
                 <div className="mt-4 flex flex-wrap gap-3">
                   <button onClick={startVoice} className={`focus-ring flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${listening ? "bg-red-100 text-red-800" : "bg-white/10 hover:bg-white/15"}`}>{listening ? <Square size={16} fill="currentColor" /> : <Mic size={17} />}{listening ? "Stoppa" : "Prata"}</button>
                   <button onClick={interpret} disabled={busy || !input.trim()} className="focus-ring flex items-center gap-2 rounded-xl bg-[#c9f270] px-5 py-3 text-sm font-semibold text-[#173f2d] transition hover:bg-[#d9ff8c] disabled:opacity-45"><Sparkles size={17} />{busy ? "Arbetar…" : "Tolka med AI"}</button>
-                  <button onClick={manualEntry} className="focus-ring ml-auto flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-white/70 hover:text-white"><Plus size={17} /> Lägg till manuellt</button>
                 </div>
                 {promptHistory.length > 0 && <div className="mt-5 space-y-2 border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
               </div>
@@ -465,7 +457,7 @@ export function WorklogApp() {
             </section>
           </>}
 
-          {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
+          {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} />}
           {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
         </div>
       </main>
@@ -528,10 +520,10 @@ function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, 
 
 function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 text-center"><Clock3 className="mx-auto text-[#91a098]" size={22} /><p className="mt-2 text-sm font-medium">Inga timmar loggade ännu</p><p className="mt-1 text-xs text-[#66746d]">Beskriv din arbetsdag ovan för att börja.</p></div>; }
 
-function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
+function History({ days, projects, onEdit, onDelete }: { days: DayGroup[]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void }) {
   const weeks = groupDaysByWeek(days);
   return <section className="animate-rise">
-    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Kopiera en hel vecka eller använd de korta noteringarna när du rapporterar tiden.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
+    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Kopiera en hel vecka eller använd de korta noteringarna när du rapporterar tiden.</p></div></div>
     {weeks.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-7 space-y-8">{weeks.map((week) => <section key={week.key}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1"><div><h2 className="text-xl font-semibold">{week.label}</h2><p className="text-sm text-[#66746d]">Totalt {round(week.hours)} h</p></div><button onClick={() => navigator.clipboard.writeText(weeklyReportText(week, projects))} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] bg-white px-3 py-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera veckan</button></div>
       <div className="space-y-3">{week.days.map(([date, dayEntries]) => <article key={date} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><h3 className="font-semibold capitalize">{dayLabel(date)}</h3><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-4 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-start gap-3 py-4"><span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><p className="text-sm font-semibold">{project?.name || entry.projectId}</p><strong className="shrink-0 text-sm">{round(entry.hours)} h</strong></div><p className="mt-1 text-sm leading-5 text-[#66746d]"><span className="font-medium text-[#4d5c54]">Kort:</span> {entry.description}</p></div><div className="flex shrink-0"><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div></div>; })}</div></article>)}</div>
