@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArchiveRestore, Brain, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download,
-  FileText, LayoutDashboard, LogOut, Mic, Pencil, Plus, Settings2, Sparkles, Square, Trash2, Upload,
+  AlertTriangle, ArchiveRestore, Brain, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download,
+  FileDown, FileText, LayoutDashboard, LogOut, Mic, Pencil, Plus, RotateCcw, Settings2, Sparkles, Square, Trash2, Upload,
 } from "lucide-react";
-import { defaultProjects, type InterpretedEntry, type LearningExample, type Project, type WorkEntry } from "@/lib/types";
+import { defaultProjects, type InterpretedEntry, type LearningExample, type MonthlyTexts, type Project, type WorkEntry } from "@/lib/types";
 
 const ENTRY_KEY = "tidskompassen.entries.v1";
 const PROJECT_KEY = "tidskompassen.projects.v1";
 const LEARNING_KEY = "tidskompassen.learning.v1";
+const MONTHLY_TEXT_KEY = "tidskompassen.monthly-texts.v1";
 type Tab = "overview" | "history" | "projects";
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
@@ -35,6 +36,16 @@ function learnedProject(text: string, examples: LearningExample[]) {
   return best?.projectId;
 }
 
+function downloadFile(filename: string, content: string, type: string) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 type SpeechRecognitionEventLike = { results: ArrayLike<{ 0: { transcript: string } }> };
 type SpeechRecognitionLike = {
   lang: string; interimResults: boolean; continuous: boolean;
@@ -47,6 +58,7 @@ export function WorklogApp() {
   const [entries, setEntries] = useState<WorkEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>(defaultProjects);
   const [learningExamples, setLearningExamples] = useState<LearningExample[]>([]);
+  const [monthlyTexts, setMonthlyTexts] = useState<MonthlyTexts>({});
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const [selectedMonth, setSelectedMonth] = useState(monthKey());
@@ -56,7 +68,7 @@ export function WorklogApp() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
-  const [generated, setGenerated] = useState("");
+  const [resetArmed, setResetArmed] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -64,19 +76,23 @@ export function WorklogApp() {
     let savedEntries: WorkEntry[] | null = null;
     let savedProjects: Project[] | null = null;
     let savedLearning: LearningExample[] | null = null;
+    let savedMonthlyTexts: MonthlyTexts | null = null;
     let loadError = false;
     try {
       const entryText = localStorage.getItem(ENTRY_KEY);
       const projectText = localStorage.getItem(PROJECT_KEY);
       const learningText = localStorage.getItem(LEARNING_KEY);
+      const monthlyText = localStorage.getItem(MONTHLY_TEXT_KEY);
       if (entryText) savedEntries = JSON.parse(entryText);
       if (projectText) savedProjects = JSON.parse(projectText);
       if (learningText) savedLearning = JSON.parse(learningText);
+      if (monthlyText) savedMonthlyTexts = JSON.parse(monthlyText);
     } catch { loadError = true; }
     queueMicrotask(() => {
       if (savedEntries) setEntries(savedEntries);
       if (savedProjects) setProjects(savedProjects);
       if (savedLearning) setLearningExamples(savedLearning);
+      if (savedMonthlyTexts) setMonthlyTexts(savedMonthlyTexts);
       if (loadError) setNotice("Kunde inte läsa sparad lokal data.");
       setLoaded(true);
     });
@@ -85,6 +101,7 @@ export function WorklogApp() {
   useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(LEARNING_KEY, JSON.stringify(learningExamples)); }, [learningExamples, loaded]);
+  useEffect(() => { if (loaded) localStorage.setItem(MONTHLY_TEXT_KEY, JSON.stringify(monthlyTexts)); }, [monthlyTexts, loaded]);
 
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
@@ -98,6 +115,8 @@ export function WorklogApp() {
     return [...grouped.entries()];
   }, [monthEntries]);
   const runStat = stats.find((item) => item.id === "app-core-run");
+  const currentMonthlyText = monthlyTexts[selectedMonth] || {};
+  const hasLocalData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects), [entries.length, learningExamples.length, monthlyTexts, projects]);
 
   function shiftMonth(delta: number) {
     const [year, month] = selectedMonth.split("-").map(Number);
@@ -172,8 +191,8 @@ export function WorklogApp() {
   }
 
   function exportBackup() {
-    const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), entries, projects, learningExamples }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = `worklog-backup-${todayIso()}.json`; link.click(); URL.revokeObjectURL(url);
+    if (!hasLocalData) return;
+    downloadFile(`worklog-backup-${todayIso()}.json`, JSON.stringify({ version: 3, exportedAt: new Date().toISOString(), entries, projects, learningExamples, monthlyTexts }, null, 2), "application/json");
   }
 
   async function importBackup(file?: File) {
@@ -181,20 +200,58 @@ export function WorklogApp() {
     try {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data.entries) || !Array.isArray(data.projects)) throw new Error();
-      setEntries(data.entries); setProjects(data.projects); setNotice("Backup importerad.");
+      setEntries(data.entries); setProjects(data.projects); setNotice("Backup importerad och återställd.");
       if (Array.isArray(data.learningExamples)) setLearningExamples(data.learningExamples);
+      else setLearningExamples([]);
+      if (data.monthlyTexts && typeof data.monthlyTexts === "object") setMonthlyTexts(data.monthlyTexts);
+      else setMonthlyTexts({});
     } catch { setNotice("Filen är inte en giltig Tidskompassen-backup."); }
+  }
+
+  function downloadMonthlyReport() {
+    if (!monthEntries.length || !currentMonthlyText.summary) return;
+    const allocation = stats.filter((item) => item.hours > 0).map((item) => `${item.name}: ${round(item.hours)} h (${round(item.share)} %)`).join("\n");
+    const details = [...days].reverse().map(([date, dayEntries]) => {
+      const rows = dayEntries.map((entry) => {
+        const project = projects.find((item) => item.id === entry.projectId)?.name || entry.projectId;
+        return `  - ${project}: ${round(entry.hours)} h – ${entry.description}`;
+      }).join("\n");
+      return `${dayLabel(date)} – ${round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h\n${rows}`;
+    }).join("\n\n");
+    const runExplanation = currentMonthlyText.runExplanation ? `\n\nFÖRKLARING – APP CORE RUN\n${currentMonthlyText.runExplanation}` : "";
+    const report = `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${currentMonthlyText.summary}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nREDOGÖRELSE DAG FÖR DAG\n${details}\n`;
+    downloadFile(`tidrapport-${selectedMonth}.txt`, report, "text/plain;charset=utf-8");
+  }
+
+  function clearAndRestart() {
+    localStorage.removeItem(ENTRY_KEY);
+    localStorage.removeItem(PROJECT_KEY);
+    localStorage.removeItem(LEARNING_KEY);
+    localStorage.removeItem(MONTHLY_TEXT_KEY);
+    setEntries([]);
+    setProjects(defaultProjects);
+    setLearningExamples([]);
+    setMonthlyTexts({});
+    setPreview(null);
+    setEditingId(null);
+    setInput("");
+    setSelectedMonth(monthKey());
+    setResetArmed(false);
+    setNotice("All lokal användardata är rensad. Du kan börja om från början.");
   }
 
   async function generate(kind: "summary" | "run-explanation") {
     const source = kind === "run-explanation" ? monthEntries.filter((entry) => entry.projectId === "app-core-run") : monthEntries;
     if (!source.length) { setNotice("Det finns inga poster att sammanfatta."); return; }
-    setBusy(true); setNotice(""); setGenerated("");
+    setBusy(true); setNotice("");
     try {
       const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
         kind, month: monthLabel(selectedMonth), entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
       }) });
-      const data = await response.json(); if (!response.ok) throw new Error(data.error); setGenerated(data.text);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const field = kind === "summary" ? "summary" : "runExplanation";
+      setMonthlyTexts((current) => ({ ...current, [selectedMonth]: { ...current[selectedMonth], [field]: data.text, generatedAt: new Date().toISOString() } }));
     } catch (error) { setNotice(error instanceof Error ? error.message : "Kunde inte generera texten."); }
     finally { setBusy(false); }
   }
@@ -211,7 +268,7 @@ export function WorklogApp() {
           <NavButton active={tab === "projects"} onClick={() => setTab("projects")} icon={<Settings2 size={18} />}>Projekt</NavButton>
         </nav>
         <div className="mt-auto space-y-2">
-          <button onClick={exportBackup} className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><Download size={17} /> Exportera backup</button>
+          <button onClick={exportBackup} disabled={!hasLocalData} className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef] disabled:cursor-not-allowed disabled:opacity-35"><Download size={17} /> Spara backup</button>
           <form action="/api/auth/logout" method="post"><button className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><LogOut size={17} /> Logga ut</button></form>
         </div>
       </aside>
@@ -261,17 +318,18 @@ export function WorklogApp() {
                 <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-[#176f4c]" style={{ width: `${Math.min(100, (runStat?.share || 0) * 4)}%` }} /></div>
                 <p className="mt-2 text-xs text-[#66746d]">Gräns: 25 %</p>
                 <button onClick={() => generate("run-explanation")} disabled={busy || !runStat?.hours} className="focus-ring mt-5 flex items-center gap-2 text-sm font-semibold text-[#176f4c] disabled:opacity-40"><Sparkles size={16} /> Generera förklaring</button>
+                {currentMonthlyText.runExplanation && <div className="mt-4 rounded-xl bg-white/70 p-4 text-sm leading-6"><p>{currentMonthlyText.runExplanation}</p><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.runExplanation || "")} className="focus-ring mt-3 flex items-center gap-2 font-semibold text-[#176f4c]"><Copy size={14} /> Kopiera</button></div>}
               </div>
             </section>
 
             <section className="mt-5 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-[#66746d]">AI-utkast</p><h2 className="mt-1 text-xl font-semibold">Månadssammanfattning</h2></div><button onClick={() => generate("summary")} disabled={busy || !monthEntries.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold hover:bg-[#f4f7f1] disabled:opacity-40"><FileText size={16} /> Generera</button></div>
-              {generated ? <div className="mt-5 rounded-xl bg-[#f4f7f1] p-5 leading-7"><p>{generated}</p><button onClick={() => navigator.clipboard.writeText(generated)} className="focus-ring mt-4 flex items-center gap-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera</button></div> : <p className="mt-5 text-sm leading-6 text-[#66746d]">När månaden är klar kan AI:n skapa en kort sammanfattning av dina sparade poster.</p>}
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-[#66746d]">Redogörelse för månaden</p><h2 className="mt-1 text-xl font-semibold">Månadssammanfattning</h2></div><div className="flex flex-wrap gap-2"><button onClick={() => generate("summary")} disabled={busy || !monthEntries.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold hover:bg-[#f4f7f1] disabled:opacity-40"><FileText size={16} /> {currentMonthlyText.summary ? "Generera om" : "Generera"}</button><button onClick={downloadMonthlyReport} disabled={!monthEntries.length || !currentMonthlyText.summary} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"><FileDown size={16} /> Ladda ner hela rapporten</button></div></div>
+              {currentMonthlyText.summary ? <div className="mt-5 rounded-xl bg-[#f4f7f1] p-5 leading-7"><p>{currentMonthlyText.summary}</p><div className="mt-4 flex flex-wrap items-center gap-4"><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.summary || "")} className="focus-ring flex items-center gap-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera</button><span className="text-xs text-[#66746d]">Textfilen innehåller sammanfattning, projektfördelning och alla poster dag för dag.</span></div></div> : <p className="mt-5 text-sm leading-6 text-[#66746d]">Generera först sammanfattningen. Därefter blir knappen för den kompletta månadsrapporten aktiv.</p>}
             </section>
           </>}
 
           {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
-          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} onChange={setProjects} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExport={exportBackup} onImport={() => importRef.current?.click()} />}
+          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} hasLocalData={hasLocalData} resetArmed={resetArmed} onChange={setProjects} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
         </div>
       </main>
 
@@ -336,7 +394,7 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: [string, W
   return <section className="animate-rise"><div className="flex items-end justify-between"><div><p className="text-sm font-medium text-[#176f4c]">Dag för dag</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1></div><button onClick={onAdd} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>{days.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-7 space-y-5">{days.map(([date, dayEntries]) => <article key={date} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><h2 className="font-semibold capitalize">{dayLabel(date)}</h2><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-4 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-center gap-3 py-4"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{project?.name || entry.projectId}</p><p className="truncate text-sm text-[#66746d]">{entry.description}</p></div><strong className="text-sm">{round(entry.hours)} h</strong><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div></article>)}</div>}</section>;
 }
 
-function Projects({ projects, learningExamples, onChange, onDeleteLearning, onClearLearning, onExport, onImport }: { projects: Project[]; learningExamples: LearningExample[]; onChange: (projects: Project[]) => void; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExport: () => void; onImport: () => void }) {
+function Projects({ projects, learningExamples, hasLocalData, resetArmed, onChange, onDeleteLearning, onClearLearning, onExport, onImport, onArmReset, onCancelReset, onConfirmReset }: { projects: Project[]; learningExamples: LearningExample[]; hasLocalData: boolean; resetArmed: boolean; onChange: (projects: Project[]) => void; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExport: () => void; onImport: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void }) {
   const update = (index: number, patch: Partial<Project>) => onChange(projects.map((project, itemIndex) => itemIndex === index ? { ...project, ...patch } : project));
   return <section className="animate-rise">
     <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Varje post som du bekräftar blir dessutom ett lokalt exempel som hjälper Tidskompassen att välja rätt nästa gång.</p></div>
@@ -345,6 +403,14 @@ function Projects({ projects, learningExamples, onChange, onDeleteLearning, onCl
       <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel, bara i den här webbläsaren.</p></div></div>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Rensa alla</button>}</div>
       {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du trycker “Ja, bekräfta” börjar den lokala inlärningen.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
     </div>
-    <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6"><div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Backup</h2><p className="text-sm text-[#66746d]">Backupen innehåller även dina lokala inlärningsexempel.</p></div></div><div className="mt-5 flex flex-wrap gap-3"><button onClick={onExport} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Download size={16} /> Exportera</button><button onClick={onImport} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold"><Upload size={16} /> Importera</button></div></div>
+    <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6">
+      <div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Säkerhetskopia</h2><p className="text-sm text-[#66746d]">Spara allt som JSON och återställ det om webbläsarens lagring försvinner.</p></div></div>
+      <div className="mt-5 flex flex-wrap gap-3"><button onClick={onExport} disabled={!hasLocalData} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"><Download size={16} /> Spara backup</button><button onClick={onImport} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold"><Upload size={16} /> Återställ backup</button></div>
+      {!hasLocalData && <p className="mt-3 text-xs text-[#66746d]">Spara-knappen aktiveras när det finns tidsposter, inlärning, sammanfattningar eller egna projektinställningar.</p>}
+    </div>
+    <div className="mt-5 rounded-[1.5rem] border border-red-200 bg-red-50/60 p-6">
+      <div className="flex items-center gap-3"><AlertTriangle className="text-red-700" /><div><h2 className="font-semibold text-red-900">Rensa och börja om</h2><p className="text-sm text-red-800/75">Tar bort tidsposter, sammanfattningar, inlärning och egna projektinställningar från den här webbläsaren.</p></div></div>
+      {resetArmed ? <div className="mt-5 rounded-xl border border-red-200 bg-white p-4"><p className="text-sm font-semibold text-red-900">Är du säker? Spara gärna en backup först. Åtgärden kan inte ångras utan en backupfil.</p><div className="mt-4 flex flex-wrap gap-3"><button onClick={onCancelReset} className="focus-ring rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold">Avbryt</button><button onClick={onConfirmReset} className="focus-ring flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white"><Trash2 size={16} /> Ja, rensa allt</button></div></div> : <button onClick={onArmReset} disabled={!hasLocalData} className="focus-ring mt-5 flex items-center gap-2 rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"><RotateCcw size={16} /> Rensa och börja om</button>}
+    </div>
   </section>;
 }

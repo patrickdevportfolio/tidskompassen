@@ -23,6 +23,14 @@ export type LearningExample = {
   confirmedAt: string;
 };
 
+export type MonthlyText = {
+  summary?: string;
+  runExplanation?: string;
+  generatedAt?: string;
+};
+
+export type MonthlyTexts = Record<string, MonthlyText>;
+
 export const defaultProjects: Project[] = [
   { id: "app-core-run", name: "App Core – Run", description: "Appbuggar, goalie, incidenter, support och generell felsökning.", maxShare: 25, color: "#176f4c" },
   { id: "new-markets", name: "New Markets", description: "Finland, nya marknader, registration och marknadslanseringar.", color: "#486fc2" },

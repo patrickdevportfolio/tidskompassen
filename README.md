@@ -13,6 +13,8 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Manuell registrering, redigering och borttagning
 - Projektregler som kan ändras
 - Export och import av JSON-backup
+- Nedladdningsbar månadsrapport i textformat med sammanfattning, fördelning och alla poster
+- Säker “Rensa och börja om”-funktion
 - Förberedda server-routes för AI-tolkning och sammanfattning
 
 AI-routes är avsiktligt avstängda i repot. Ingen arbetstext skickas till en extern tjänst förrän dataöverföringen uttryckligen har godkänts och providern har kopplats in.
@@ -22,6 +24,14 @@ AI-routes är avsiktligt avstängda i repot. Ingen arbetstext skickas till en ex
 Varje ny eller ändrad post måste bekräftas med **Ja, bekräfta** innan den sparas. Den bekräftade beskrivningen och projektplaceringen sparas som ett lokalt inlärningsexempel. Vid liknande framtida beskrivningar kan Tidskompassen använda exemplen för att välja rätt projekt.
 
 Exemplen lämnar inte webbläsaren, skickas inte med till AI-routen och kan granskas eller raderas under **Projekt och inlärning**. De följer med i en exporterad backup.
+
+## Månadsrapport och backup
+
+När en månadssammanfattning har genererats aktiveras **Ladda ner hela rapporten**. Textfilen innehåller månadens total, AI-sammanfattning, projektfördelning, eventuell Run-förklaring och samtliga tidsposter dag för dag. Den är formaterad för att kunna skickas vidare till en chef.
+
+**Spara backup** skapar i stället en komplett JSON-säkerhetskopia med alla månader, projektinställningar, inlärningsexempel och sparade sammanfattningar. Knappen är bara aktiv när det finns användardata. **Återställ backup** är alltid tillgänglig.
+
+Under **Projekt och inlärning** finns även **Rensa och börja om**. Den kräver en extra bekräftelse innan all lokal användardata återställs.
 
 ## Starta lokalt
 
