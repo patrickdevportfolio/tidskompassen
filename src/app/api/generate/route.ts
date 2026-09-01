@@ -6,6 +6,8 @@ export const runtime = "nodejs";
 const requestSchema = z.object({
   kind: z.enum(["summary", "run-explanation"]),
   month: z.string().trim().min(1).max(100),
+  runShareOfMonth: z.number().finite().nonnegative().optional(),
+  runOverLimit: z.boolean().optional(),
   entries: z.array(z.object({
     date: z.string().max(20),
     hours: z.number().positive().max(24),
@@ -27,8 +29,8 @@ export async function POST(request: Request) {
       store: false,
       instructions: isRunExplanation
         ? "Skriv en mycket kort, professionell svensk förklaring till en chef (2–3 meningar). Sammanfatta Release och Lifecycle management sakligt. Hitta inte på något och nämn endast sådant som finns i posterna."
-        : "Skriv en mycket kort, professionell svensk månadssammanfattning till en chef (3–5 meningar, högst 80 ord). Nämn de viktigaste arbetsområdena och fördelningen i stora drag. Hitta inte på resultat eller detaljer som saknas.",
-      input: `Månad: ${body.month}\n\nTidsposter:\n${body.entries.map((entry) => `${entry.date} | ${entry.project} | ${entry.hours} h | ${entry.description}`).join("\n")}`,
+      : `Skriv en mycket kort, professionell svensk månadssammanfattning till en chef (3–5 meningar, högst 80 ord). Nämn de viktigaste arbetsområdena och fördelningen i stora drag. Hitta inte på resultat eller detaljer som saknas.${body.runOverLimit ? " Run har överstigit 20 % av månadens planerade tid (nu cirka " + Math.round(body.runShareOfMonth || 0) + " %). Lägg därför till en kort, saklig förklaring och rekommendera att kommande tid läggs i andra relevanta projekt." : ""}`,
+      input: `Månad: ${body.month}\nRun-andel av planerad månad: ${Math.round(body.runShareOfMonth || 0)} %\n\nTidsposter:\n${body.entries.map((entry) => `${entry.date} | ${entry.project} | ${entry.hours} h | ${entry.description}`).join("\n")}`,
     });
 
     const text = response.output_text.trim();

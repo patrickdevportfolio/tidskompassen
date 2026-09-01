@@ -392,7 +392,7 @@ export function WorklogApp() {
     setBusy(true); setNotice("");
     try {
       const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-        kind, month: monthLabel(selectedMonth), entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
+        kind, month: monthLabel(selectedMonth), runShareOfMonth, runOverLimit, entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
       }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
