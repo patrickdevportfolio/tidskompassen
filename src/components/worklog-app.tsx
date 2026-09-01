@@ -15,6 +15,8 @@ const PROJECT_RULES_MIGRATION_KEY = "tidskompassen.project-rules.v2";
 const RUN_LIMIT = 20;
 const OTHER_PROJECTS_TARGET = 80;
 type Tab = "overview" | "history" | "projects";
+type DayGroup = [string, WorkEntry[]];
+type WeekGroup = { key: string; label: string; days: DayGroup[]; hours: number };
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -26,6 +28,45 @@ const dayLabel = (value: string) => new Intl.DateTimeFormat("sv-SE", { weekday: 
 const round = (value: number) => Math.round(value * 10) / 10;
 const uid = () => crypto.randomUUID();
 const normalizedWords = (text: string) => new Set(text.toLocaleLowerCase("sv-SE").split(/[^a-zåäö0-9]+/).filter((word) => word.length > 2));
+
+function isoWeek(value: string) {
+  const date = new Date(`${value}T00:00:00Z`);
+  const weekday = (date.getUTCDay() + 6) % 7;
+  const monday = new Date(date);
+  monday.setUTCDate(date.getUTCDate() - weekday);
+  const thursday = new Date(monday);
+  thursday.setUTCDate(monday.getUTCDate() + 3);
+  const weekYear = thursday.getUTCFullYear();
+  const januaryFourth = new Date(Date.UTC(weekYear, 0, 4));
+  const firstMonday = new Date(januaryFourth);
+  firstMonday.setUTCDate(januaryFourth.getUTCDate() - ((januaryFourth.getUTCDay() + 6) % 7));
+  const week = 1 + Math.round((monday.getTime() - firstMonday.getTime()) / 604_800_000);
+  return { key: `${weekYear}-${String(week).padStart(2, "0")}`, label: `Vecka ${week}` };
+}
+
+function groupDaysByWeek(days: DayGroup[]) {
+  const grouped = new Map<string, WeekGroup>();
+  for (const day of days) {
+    const week = isoWeek(day[0]);
+    const existing = grouped.get(week.key) || { ...week, days: [], hours: 0 };
+    existing.days.push(day);
+    existing.hours += day[1].reduce((sum, entry) => sum + entry.hours, 0);
+    grouped.set(week.key, existing);
+  }
+  return [...grouped.values()];
+}
+
+function weeklyReportText(week: WeekGroup, projects: Project[]) {
+  const weekDays = week.days.map(([date, entries]) => {
+    const rows = entries.map((entry) => {
+      const project = projects.find((item) => item.id === entry.projectId)?.name || entry.projectId;
+      return `${project} – ${round(entry.hours)} h\n  Kort: ${entry.description}`;
+    }).join("\n");
+    const label = dayLabel(date);
+    return `${label.charAt(0).toLocaleUpperCase("sv-SE")}${label.slice(1)} – ${round(entries.reduce((sum, entry) => sum + entry.hours, 0))} h\n${rows}`;
+  }).join("\n\n");
+  return `${week.label} – ${round(week.hours)} h\n${weekDays}`;
+}
 
 function learnedProject(text: string, examples: LearningExample[]) {
   const words = normalizedWords(text);
@@ -224,15 +265,9 @@ export function WorklogApp() {
   function downloadMonthlyReport() {
     if (!monthEntries.length || !currentMonthlyText.summary) return;
     const allocation = stats.filter((item) => item.hours > 0).map((item) => `${item.name}: ${round(item.hours)} h (${round(item.share)} %)`).join("\n");
-    const details = [...days].reverse().map(([date, dayEntries]) => {
-      const rows = dayEntries.map((entry) => {
-        const project = projects.find((item) => item.id === entry.projectId)?.name || entry.projectId;
-        return `  - ${project}: ${round(entry.hours)} h – ${entry.description}`;
-      }).join("\n");
-      return `${dayLabel(date)} – ${round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h\n${rows}`;
-    }).join("\n\n");
+    const details = groupDaysByWeek([...days].reverse()).map((week) => weeklyReportText(week, projects)).join("\n\n");
     const runExplanation = currentMonthlyText.runExplanation ? `\n\nFÖRKLARING – APP CORE RUN\n${currentMonthlyText.runExplanation}` : "";
-    const report = `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${currentMonthlyText.summary}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nREDOGÖRELSE DAG FÖR DAG\n${details}\n`;
+    const report = `TIDSRAPPORT – ${monthLabel(selectedMonth).toLocaleUpperCase("sv-SE")}\n\nTotalt: ${round(totalHours)} timmar\n\nMÅNADSSAMMANFATTNING\n${currentMonthlyText.summary}\n\nFÖRDELNING PER PROJEKT\n${allocation}${runExplanation}\n\nVECKOVIS REDOGÖRELSE\n${details}\n`;
     downloadFile(`tidrapport-${selectedMonth}.txt`, report, "text/plain;charset=utf-8");
   }
 
@@ -404,8 +439,15 @@ function PreviewCard({ entries, projects, editing, onChange, onCancel, onSave }:
 
 function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 text-center"><Clock3 className="mx-auto text-[#91a098]" size={22} /><p className="mt-2 text-sm font-medium">Inga timmar loggade ännu</p><p className="mt-1 text-xs text-[#66746d]">Beskriv din arbetsdag ovan för att börja.</p></div>; }
 
-function History({ days, projects, onEdit, onDelete, onAdd }: { days: [string, WorkEntry[]][]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
-  return <section className="animate-rise"><div className="flex items-end justify-between"><div><p className="text-sm font-medium text-[#176f4c]">Dag för dag</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1></div><button onClick={onAdd} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>{days.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-7 space-y-5">{days.map(([date, dayEntries]) => <article key={date} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><h2 className="font-semibold capitalize">{dayLabel(date)}</h2><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-4 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-center gap-3 py-4"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{project?.name || entry.projectId}</p><p className="truncate text-sm text-[#66746d]">{entry.description}</p></div><strong className="text-sm">{round(entry.hours)} h</strong><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div></article>)}</div>}</section>;
+function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
+  const weeks = groupDaysByWeek(days);
+  return <section className="animate-rise">
+    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Kopiera en hel vecka eller använd de korta noteringarna när du rapporterar tiden.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
+    {weeks.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-7 space-y-8">{weeks.map((week) => <section key={week.key}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1"><div><h2 className="text-xl font-semibold">{week.label}</h2><p className="text-sm text-[#66746d]">Totalt {round(week.hours)} h</p></div><button onClick={() => navigator.clipboard.writeText(weeklyReportText(week, projects))} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] bg-white px-3 py-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera veckan</button></div>
+      <div className="space-y-3">{week.days.map(([date, dayEntries]) => <article key={date} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><h3 className="font-semibold capitalize">{dayLabel(date)}</h3><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-4 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-start gap-3 py-4"><span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><p className="text-sm font-semibold">{project?.name || entry.projectId}</p><strong className="shrink-0 text-sm">{round(entry.hours)} h</strong></div><p className="mt-1 text-sm leading-5 text-[#66746d]"><span className="font-medium text-[#4d5c54]">Kort:</span> {entry.description}</p></div><div className="flex shrink-0"><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div></div>; })}</div></article>)}</div>
+    </section>)}</div>}
+  </section>;
 }
 
 function Projects({ projects, learningExamples, hasLocalData, resetArmed, onDeleteLearning, onClearLearning, onExport, onImport, onArmReset, onCancelReset, onConfirmReset }: { projects: Project[]; learningExamples: LearningExample[]; hasLocalData: boolean; resetArmed: boolean; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExport: () => void; onImport: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void }) {

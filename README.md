@@ -12,11 +12,12 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Obligatoriskt “Stämmer det här?”-steg innan en post sparas
 - Lokal inlärning från varje bekräftad projektklassificering
 - Manuell registrering, redigering och borttagning
-- Projektregler som kan ändras
+- Fasta projektregler som används av AI-klassificeringen
+- Veckogrupperad historik med kort arbetsnotering och kopiering av en hel vecka
 - Export och import av JSON-backup
-- Nedladdningsbar månadsrapport i textformat med sammanfattning, fördelning och alla poster
+- Nedladdningsbar månadsrapport i textformat med sammanfattning, fördelning och veckovis redogörelse
 - Säker “Rensa och börja om”-funktion
-- Förberedda server-routes för AI-tolkning och sammanfattning
+- Aktiva server-routes för AI-tolkning och sammanfattning
 
 AI-routes använder OpenAI Responses API från servern. Arbetstext skickas endast när användaren aktivt väljer att tolka eller generera en sammanfattning.
 
