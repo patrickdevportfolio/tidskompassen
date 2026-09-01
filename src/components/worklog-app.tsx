@@ -14,6 +14,7 @@ const MONTHLY_TEXT_KEY = "tidskompassen.monthly-texts.v1";
 const PROJECT_RULES_MIGRATION_KEY = "tidskompassen.project-rules.v2";
 const RUN_LIMIT = 20;
 const OTHER_PROJECTS_TARGET = 80;
+const HOURS_PER_WEEKDAY = 7.5;
 type Tab = "overview" | "history" | "projects";
 type DayGroup = [string, WorkEntry[]];
 type WeekGroup = { key: string; label: string; days: DayGroup[]; hours: number };
@@ -30,6 +31,17 @@ const round = (value: number) => Math.round(value * 10) / 10;
 const formatUsd = (value: number) => `$${value.toFixed(value < 0.01 ? 6 : 4)}`;
 const uid = () => crypto.randomUUID();
 const normalizedWords = (text: string) => new Set(text.toLocaleLowerCase("sv-SE").split(/[^a-zåäö0-9]+/).filter((word) => word.length > 2));
+
+function weekdaysInMonth(value: string) {
+  const [year, month] = value.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  let weekdays = 0;
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) weekdays += 1;
+  }
+  return weekdays;
+}
 
 function isoWeek(value: string) {
   const date = new Date(`${value}T00:00:00Z`);
@@ -169,9 +181,13 @@ export function WorklogApp() {
     return [...grouped.entries()];
   }, [monthEntries]);
   const runHours = stats.filter((item) => item.countsAsRun).reduce((sum, item) => sum + item.hours, 0);
-  const runShare = totalHours ? (runHours / totalHours) * 100 : 0;
-  const otherProjectsShare = totalHours ? Math.max(0, 100 - runShare) : 0;
-  const runOverLimit = runShare > RUN_LIMIT;
+  const monthWeekdays = weekdaysInMonth(selectedMonth);
+  const plannedMonthHours = monthWeekdays * HOURS_PER_WEEKDAY;
+  const remainingMonthHours = Math.max(0, plannedMonthHours - totalHours);
+  const runBudgetHours = plannedMonthHours * (RUN_LIMIT / 100);
+  const remainingRunHours = runBudgetHours - runHours;
+  const runShareOfMonth = plannedMonthHours ? (runHours / plannedMonthHours) * 100 : 0;
+  const runOverLimit = remainingRunHours < 0;
   const currentMonthlyText = monthlyTexts[selectedMonth] || {};
   const hasLocalData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects), [entries.length, learningExamples.length, monthlyTexts, projects]);
 
@@ -229,6 +245,14 @@ export function WorklogApp() {
   function savePreview() {
     if (!preview || preview.length === 0 || preview.some((entry) => !entry.description.trim() || entry.hours <= 0)) {
       setNotice("Fyll i beskrivning och ett positivt antal timmar."); return;
+    }
+    const dailyTotals = new Map<string, number>();
+    entries.filter((entry) => entry.id !== editingId).forEach((entry) => dailyTotals.set(entry.date, (dailyTotals.get(entry.date) || 0) + entry.hours));
+    preview.forEach((entry) => dailyTotals.set(entry.date, (dailyTotals.get(entry.date) || 0) + entry.hours));
+    const previewDates = new Set(preview.map((entry) => entry.date));
+    const overfullDay = [...dailyTotals.entries()].find(([date, hours]) => previewDates.has(date) && hours > HOURS_PER_WEEKDAY + 0.001);
+    if (overfullDay) {
+      setNotice(`${dayLabel(overfullDay[0])} blir ${round(overfullDay[1])} timmar. En arbetsdag får högst vara ${HOURS_PER_WEEKDAY} timmar.`); return;
     }
     if (editingId && preview.length === 1) {
       setEntries((current) => current.map((entry) => entry.id === editingId ? { ...preview[0], id: editingId } : entry));
@@ -389,7 +413,9 @@ export function WorklogApp() {
 
               <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
-                <div className="mt-2 flex items-end gap-2"><strong className="text-5xl font-semibold tracking-[-.05em]">{round(totalHours)}</strong><span className="pb-1 text-[#66746d]">timmar</span></div>
+                <div className="mt-2 flex items-end gap-2"><strong className="text-5xl font-semibold tracking-[-.05em]">{round(totalHours)}</strong><span className="pb-1 text-[#66746d]">av {round(plannedMonthHours)} timmar</span></div>
+                <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full bg-[#176f4c]" style={{ width: `${Math.min(100, plannedMonthHours ? (totalHours / plannedMonthHours) * 100 : 0)}%` }} /></div>
+                <p className="mt-2 text-xs text-[#66746d]">{monthWeekdays} vardagar × {HOURS_PER_WEEKDAY} h · {round(remainingMonthHours)} h kvar att logga</p>
                 <div className="mt-7 space-y-4">
                   {stats.map((item) => <StatBar key={item.id} item={item} />)}
                 </div>
@@ -398,15 +424,15 @@ export function WorklogApp() {
 
             <section className="mt-7 grid gap-5 lg:grid-cols-[1fr_.8fr]">
               <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-                <div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Projektfördelning</p><h2 className="mt-1 text-xl font-semibold">Den här månaden</h2></div><button onClick={() => setTab("history")} className="focus-ring text-sm font-medium text-[#176f4c]">Visa historik</button></div>
+                <div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Projektfördelning av loggad tid</p><h2 className="mt-1 text-xl font-semibold">Den här månaden</h2></div><button onClick={() => setTab("history")} className="focus-ring text-sm font-medium text-[#176f4c]">Visa historik</button></div>
                 <div className="mt-6 flex h-5 overflow-hidden rounded-full bg-[#edf2eb]">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} style={{ width: `${item.share}%`, background: item.color }} title={`${item.name}: ${round(item.share)} %`} />)}</div>
                 {totalHours === 0 && <EmptyState />}
                 {totalHours > 0 && <div className="mt-6 grid gap-3 sm:grid-cols-2">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} className="flex items-center justify-between rounded-xl bg-[#f7f9f5] px-4 py-3 text-sm"><span className="flex items-center gap-2"><i className="size-2 rounded-full" style={{ background: item.color }} />{item.name}</span><strong>{round(item.share)} %</strong></div>)}</div>}
               </div>
               <div className={`rounded-[1.5rem] border p-6 shadow-sm ${runOverLimit ? "border-red-200 bg-red-50" : "border-[#dfe7dc] bg-white"}`}>
-                <div className="flex items-start justify-between"><div><p className="text-sm text-[#66746d]">App Core – Run</p><h2 className="mt-1 text-3xl font-semibold">{round(runShare)} %</h2></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${runOverLimit ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>{runOverLimit ? "Över gräns" : "Inom gräns"}</span></div>
-                <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className={`h-full rounded-full ${runOverLimit ? "bg-red-600" : "bg-[#176f4c]"}`} style={{ width: `${Math.min(100, (runShare / RUN_LIMIT) * 100)}%` }} /></div>
-                <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-[#66746d]"><span>Högst {RUN_LIMIT} % Run</span><span>Övriga projekt: {round(otherProjectsShare)} % · mål minst {OTHER_PROJECTS_TARGET} %</span></div>
+                <div className="flex items-start justify-between gap-3"><div><p className="text-sm text-[#66746d]">App Core – Run av hela månaden</p><h2 className="mt-1 text-3xl font-semibold">{round(runShareOfMonth)} %</h2><p className="mt-1 text-xs text-[#66746d]">{round(runHours)} av maximalt {round(runBudgetHours)} h</p></div><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${runOverLimit ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>{runOverLimit ? "Över budget" : "Inom budget"}</span></div>
+                <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className={`h-full rounded-full ${runOverLimit ? "bg-red-600" : "bg-[#176f4c]"}`} style={{ width: `${Math.min(100, runBudgetHours ? (runHours / runBudgetHours) * 100 : 0)}%` }} /></div>
+                <div className="mt-3 rounded-xl bg-black/[.035] p-3 text-sm"><strong className={runOverLimit ? "text-red-700" : "text-[#176f4c]"}>{runOverLimit ? `${round(Math.abs(remainingRunHours))} h över Run-budgeten` : `${round(remainingRunHours)} h Run kvar`}</strong><p className="mt-1 text-xs leading-5 text-[#66746d]">Totalt återstår {round(remainingMonthHours)} h att logga i månaden. Run får vara högst {RUN_LIMIT} % av {round(plannedMonthHours)} h.</p></div>
                 <button onClick={() => generate("run-explanation")} disabled={busy || !runHours} className="focus-ring mt-5 flex items-center gap-2 text-sm font-semibold text-[#176f4c] disabled:opacity-40"><Sparkles size={16} /> Generera förklaring</button>
                 {currentMonthlyText.runExplanation && <div className="mt-4 rounded-xl bg-white/70 p-4 text-sm leading-6"><p>{currentMonthlyText.runExplanation}</p><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.runExplanation || "")} className="focus-ring mt-3 flex items-center gap-2 font-semibold text-[#176f4c]"><Copy size={14} /> Kopiera</button></div>}
               </div>
