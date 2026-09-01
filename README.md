@@ -12,6 +12,7 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Pågående, återställningsbar promptkonversation som rensas först vid bekräftelse
 - Heldag tolkas som 7,5 timmar
 - Obligatoriskt “Stämmer det här?”-steg innan en post sparas
+- Uppskattad AI-kostnad och tokenanvändning i bekräftelserutan
 - Lokal inlärning från varje bekräftad projektklassificering
 - Manuell registrering, redigering och borttagning
 - Fasta projektregler som används av AI-klassificeringen

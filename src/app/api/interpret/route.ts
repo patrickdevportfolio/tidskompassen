@@ -17,6 +17,12 @@ const resultSchema = z.object({
 });
 const projectRules = defaultProjects.map((project) => `- ${project.id} (${project.name}): ${project.description}`).join("\n");
 
+function estimatedCost(model: string, inputTokens: number, cachedInputTokens: number, outputTokens: number) {
+  if (!model.startsWith("gpt-4o-mini")) return null;
+  const uncachedInputTokens = Math.max(0, inputTokens - cachedInputTokens);
+  return ((uncachedInputTokens * 0.15) + (cachedInputTokens * 0.075) + (outputTokens * 0.60)) / 1_000_000;
+}
+
 export async function POST(request: Request) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return Response.json({ error: "OPENAI_API_KEY saknas på servern." }, { status: 503 });
@@ -46,7 +52,18 @@ Meddelanden märkta som Meddelande 2, 3 och så vidare är tillägg eller rätte
     });
 
     if (!response.output_parsed) throw new Error("Modellen returnerade inget strukturerat svar.");
-    return Response.json(response.output_parsed);
+    const inputTokens = response.usage?.input_tokens || 0;
+    const cachedInputTokens = response.usage?.input_tokens_details?.cached_tokens || 0;
+    const outputTokens = response.usage?.output_tokens || 0;
+    return Response.json({
+      ...response.output_parsed,
+      usage: {
+        model: response.model,
+        inputTokens,
+        outputTokens,
+        estimatedCostUsd: estimatedCost(response.model, inputTokens, cachedInputTokens, outputTokens),
+      },
+    });
   } catch (error) {
     console.error("AI interpretation failed", error);
     if (error instanceof z.ZodError) return Response.json({ error: "Kontrollera texten och försök igen." }, { status: 400 });

@@ -17,6 +17,7 @@ const OTHER_PROJECTS_TARGET = 80;
 type Tab = "overview" | "history" | "projects";
 type DayGroup = [string, WorkEntry[]];
 type WeekGroup = { key: string; label: string; days: DayGroup[]; hours: number };
+type AiUsage = { model: string; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null };
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -26,6 +27,7 @@ const monthLabel = (value: string) => {
 };
 const dayLabel = (value: string) => new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${value}T12:00:00`));
 const round = (value: number) => Math.round(value * 10) / 10;
+const formatUsd = (value: number) => `$${value.toFixed(value < 0.01 ? 6 : 4)}`;
 const uid = () => crypto.randomUUID();
 const normalizedWords = (text: string) => new Set(text.toLocaleLowerCase("sv-SE").split(/[^a-zåäö0-9]+/).filter((word) => word.length > 2));
 
@@ -109,6 +111,7 @@ export function WorklogApp() {
   const [input, setInput] = useState("");
   const [promptHistory, setPromptHistory] = useState<string[]>([]);
   const [preview, setPreview] = useState<InterpretedEntry[] | null>(null);
+  const [aiUsage, setAiUsage] = useState<AiUsage | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -196,6 +199,13 @@ export function WorklogApp() {
         projectId: learnedProject(entry.description, learningExamples) || entry.projectId,
         date: data.date,
       })));
+      if (data.usage) setAiUsage((current) => ({
+        model: data.usage.model,
+        calls: (current?.calls || 0) + 1,
+        inputTokens: (current?.inputTokens || 0) + data.usage.inputTokens,
+        outputTokens: (current?.outputTokens || 0) + data.usage.outputTokens,
+        estimatedCostUsd: current?.estimatedCostUsd === null || data.usage.estimatedCostUsd === null ? null : (current?.estimatedCostUsd || 0) + data.usage.estimatedCostUsd,
+      }));
     } catch (error) { setNotice(error instanceof Error ? error.message : "Tolkningen misslyckades."); }
     finally { setBusy(false); }
   }
@@ -203,12 +213,14 @@ export function WorklogApp() {
   function manualEntry() {
     setEditingId(null);
     setPromptHistory([]);
+    setAiUsage(null);
     setPreview([{ date: todayIso(), projectId: projects[0]?.id || "other", hours: 1, description: "" }]);
   }
 
   function editEntry(entry: WorkEntry) {
     setEditingId(entry.id);
     setPromptHistory([]);
+    setAiUsage(null);
     setPreview([{ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }]);
     setTab("overview");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -235,7 +247,7 @@ export function WorklogApp() {
       }
       return next.slice(0, 100);
     });
-    setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput(""); setPromptHistory([]);
+    setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput(""); setPromptHistory([]); setAiUsage(null);
     setNotice("Bekräftat och sparat. Tidskompassen lär sig av ditt val till nästa gång.");
   }
 
@@ -310,6 +322,7 @@ export function WorklogApp() {
     setEditingId(null);
     setInput("");
     setPromptHistory([]);
+    setAiUsage(null);
     setSelectedMonth(monthKey());
     setResetArmed(false);
     setNotice("All lokal användardata är rensad. Du kan börja om från början.");
@@ -372,7 +385,7 @@ export function WorklogApp() {
                 {promptHistory.length > 0 && <div className="mt-5 space-y-2 border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
               </div>
 
-              {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
+              {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
 
               <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
@@ -439,7 +452,7 @@ function StatBar({ item }: { item: Project & { hours: number; share: number } })
   return <div><div className="mb-1.5 flex items-center justify-between text-sm"><span>{item.name}</span><span className="text-[#66746d]"><strong className="text-[#17231d]">{round(item.hours)} h</strong> · {round(item.share)} %</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full transition-all" style={{ width: `${item.share}%`, background: item.color }} /></div></div>;
 }
 
-function PreviewCard({ entries, projects, editing, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
+function PreviewCard({ entries, projects, editing, usage, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
   const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
   const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
   return <section className="mt-7 animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
@@ -449,7 +462,7 @@ function PreviewCard({ entries, projects, editing, onChange, onCancel, onSave }:
         <h2 className="mt-1 text-2xl font-semibold tracking-[-.025em]">Stämmer det här?</h2>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. Först när du bekräftar sparas posten och ditt val blir ett lokalt exempel till nästa gång.</p>
       </div>
-      <span className="shrink-0 rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>
+      <div className="shrink-0 text-right"><span className="inline-block rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>{usage && <div className="mt-2"><p className="text-xs font-semibold text-[#176f4c]">AI-kostnad: {usage.estimatedCostUsd === null ? "pris saknas" : `≈ ${formatUsd(usage.estimatedCostUsd)}`}</p><p className="mt-0.5 text-[11px] text-[#7b8982]">{usage.calls} {usage.calls === 1 ? "anrop" : "anrop"} · {usage.inputTokens} in / {usage.outputTokens} ut · {usage.model}</p></div>}</div>
     </div>
     <div className="mt-5 space-y-4">{entries.map((entry, index) => <div key={index} className="grid gap-3 rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_1fr_90px_auto]">
       <input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
