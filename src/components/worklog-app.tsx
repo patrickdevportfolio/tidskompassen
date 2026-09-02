@@ -146,7 +146,9 @@ export function WorklogApp() {
   useEffect(() => {
     if (!remoteReady) return;
     const timer = window.setTimeout(() => {
-      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples, monthlyTexts }) }).catch(() => undefined);
+      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples, monthlyTexts }) })
+        .then(async (response) => { if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || "Databassparningen misslyckades."); } })
+        .catch((error) => setNotice(error instanceof Error ? error.message : "Databassparningen misslyckades."));
     }, 250);
     return () => window.clearTimeout(timer);
   }, [entries, projects, learningExamples, monthlyTexts, remoteReady]);
