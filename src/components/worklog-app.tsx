@@ -176,6 +176,20 @@ export function WorklogApp() {
     [...monthEntries].sort((a, b) => b.date.localeCompare(a.date)).forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) || []), entry]));
     return [...grouped.entries()];
   }, [monthEntries]);
+  const today = todayIso();
+  const todayHours = entries.filter((entry) => entry.date === today).reduce((sum, entry) => sum + entry.hours, 0);
+  const missingWeekdays = useMemo(() => {
+    if (selectedMonth !== monthKey()) return [];
+    const [year, month] = selectedMonth.split("-").map(Number);
+    const missing: string[] = [];
+    const daysInMonth = new Date(year, month, 0).getDate();
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const weekday = new Date(`${date}T12:00:00`).getDay();
+      if (weekday > 0 && weekday < 6 && date <= today && !monthEntries.some((entry) => entry.date === date)) missing.push(date);
+    }
+    return missing;
+  }, [monthEntries, selectedMonth, today]);
   useEffect(() => {
     if (!loaded || !monthEntries.length || selectedMonth !== monthKey()) return;
     const today = new Date();
@@ -467,6 +481,15 @@ export function WorklogApp() {
                   {stats.filter((item) => item.hours > 0).map((item) => <StatBar key={item.id} item={item} />)}
                 </div>
               </div>
+            </section>
+
+            <section className="mt-5 grid gap-5 md:grid-cols-2">
+              <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm">
+                <div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Dagens rapportering</p><h2 className="mt-1 text-xl font-semibold">{dayLabel(today)}</h2></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${todayHours >= HOURS_PER_WEEKDAY ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{todayHours >= HOURS_PER_WEEKDAY ? "Klart" : "Pågår"}</span></div>
+                <p className="mt-4 text-2xl font-semibold">{round(todayHours)} <span className="text-base font-normal text-[#66746d]">av {HOURS_PER_WEEKDAY} h</span></p>
+                <p className="mt-1 text-sm text-[#66746d]">Du kan lägga till flera poster samma dag. Statusen blir klar när du når {HOURS_PER_WEEKDAY} timmar.</p>
+              </div>
+              {selectedMonth === monthKey() && <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Att rapportera</p><h2 className="mt-1 text-xl font-semibold">Ej rapporterade vardagar</h2></div><CalendarDays className="text-[#65d39a]" size={20} /></div>{missingWeekdays.length === 0 ? <p className="mt-4 text-sm text-[#65d39a]">Alla vardagar hittills är rapporterade.</p> : <div className="mt-4 flex flex-wrap gap-2">{missingWeekdays.map((date) => <span key={date} className="rounded-lg bg-[#f7f9f5] px-2.5 py-1.5 text-xs text-[#66746d]">{dayLabel(date)} · {isoWeek(date).label}</span>)}</div>}</div>}
             </section>
 
             <section className="mt-7">
