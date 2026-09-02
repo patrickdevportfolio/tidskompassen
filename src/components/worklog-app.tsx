@@ -7,11 +7,6 @@ import {
 } from "lucide-react";
 import { canonicalProjectId, defaultProjects, type InterpretedEntry, type LearningExample, type MonthlyTexts, type Project, type WorkEntry } from "@/lib/types";
 
-const ENTRY_KEY = "tidskompassen.entries.v1";
-const PROJECT_KEY = "tidskompassen.projects.v1";
-const LEARNING_KEY = "tidskompassen.learning.v1";
-const MONTHLY_TEXT_KEY = "tidskompassen.monthly-texts.v1";
-const PROJECT_RULES_MIGRATION_KEY = "tidskompassen.project-rules.v2";
 const RUN_LIMIT = 20;
 const OTHER_PROJECTS_TARGET = 80;
 const HOURS_PER_WEEKDAY = 7.5;
@@ -117,7 +112,7 @@ export function WorklogApp() {
   const [projects, setProjects] = useState<Project[]>(defaultProjects);
   const [learningExamples, setLearningExamples] = useState<LearningExample[]>([]);
   const [monthlyTexts, setMonthlyTexts] = useState<MonthlyTexts>({});
-  const [loaded, setLoaded] = useState(false);
+  const [loaded] = useState(true);
   const [tab, setTab] = useState<Tab>("overview");
   const [selectedMonth, setSelectedMonth] = useState(monthKey());
   const [input, setInput] = useState("");
@@ -135,46 +130,14 @@ export function WorklogApp() {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
-    let savedEntries: WorkEntry[] | null = null;
-    let savedProjects: Project[] | null = null;
-    let savedLearning: LearningExample[] | null = null;
-    let loadError = false;
-    try {
-      const entryText = localStorage.getItem(ENTRY_KEY);
-      const projectText = localStorage.getItem(PROJECT_KEY);
-      const learningText = localStorage.getItem(LEARNING_KEY);
-      if (entryText) savedEntries = JSON.parse(entryText);
-      if (projectText) savedProjects = JSON.parse(projectText);
-      if (learningText) savedLearning = JSON.parse(learningText);
-      localStorage.removeItem(MONTHLY_TEXT_KEY);
-      if (localStorage.getItem(PROJECT_RULES_MIGRATION_KEY) !== "done") {
-        savedEntries = savedEntries?.map((entry) => ({ ...entry, projectId: canonicalProjectId(entry.projectId) })) || null;
-        savedLearning = savedLearning?.map((example) => ({ ...example, projectId: canonicalProjectId(example.projectId) })) || null;
-        localStorage.setItem(PROJECT_RULES_MIGRATION_KEY, "done");
-      }
-      savedProjects = defaultProjects;
-    } catch { loadError = true; }
-    queueMicrotask(() => {
-      if (savedEntries) setEntries(savedEntries);
-      if (savedProjects) setProjects(savedProjects);
-      if (savedLearning) setLearningExamples(savedLearning);
-      if (loadError) setNotice("Kunde inte läsa sparad lokal data.");
-      setLoaded(true);
-    });
-  }, []);
-
-  useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
-  useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
-  useEffect(() => { if (loaded) localStorage.setItem(LEARNING_KEY, JSON.stringify(learningExamples)); }, [learningExamples, loaded]);
-
-  useEffect(() => {
     if (!loaded) return;
     let cancelled = false;
-    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[] } | null) => {
+    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[]; monthlyTexts?: MonthlyTexts } | null) => {
       if (cancelled) return;
       if (data?.entries) setEntries(data.entries);
       if (data?.projects) setProjects(data.projects);
       if (data?.learningExamples) setLearningExamples(data.learningExamples);
+      if (data?.monthlyTexts) setMonthlyTexts(data.monthlyTexts);
       setRemoteReady(true);
     }).catch(() => setRemoteReady(true));
     return () => { cancelled = true; };
@@ -183,10 +146,10 @@ export function WorklogApp() {
   useEffect(() => {
     if (!remoteReady) return;
     const timer = window.setTimeout(() => {
-      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples }) }).catch(() => undefined);
+      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples, monthlyTexts }) }).catch(() => undefined);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [entries, projects, learningExamples, remoteReady]);
+  }, [entries, projects, learningExamples, monthlyTexts, remoteReady]);
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
   const stats = useMemo(() => projects.map((project) => {
@@ -328,6 +291,7 @@ export function WorklogApp() {
       for (const item of preview) {
         const normalized = item.description.trim().toLocaleLowerCase("sv-SE");
         const existing = next.findIndex((example) => example.text.trim().toLocaleLowerCase("sv-SE") === normalized);
+        if (existing >= 0 && next[existing].projectId === item.projectId) continue;
         const example = { id: existing >= 0 ? next[existing].id : uid(), text: item.description.trim(), projectId: item.projectId, confirmedAt };
         if (existing >= 0) next.splice(existing, 1);
         next.unshift(example);
@@ -416,10 +380,7 @@ export function WorklogApp() {
   }
 
   function clearAndRestart() {
-    localStorage.removeItem(ENTRY_KEY);
-    localStorage.removeItem(PROJECT_KEY);
-    localStorage.removeItem(LEARNING_KEY);
-    localStorage.removeItem(MONTHLY_TEXT_KEY);
+    fetch("/api/data", { method: "DELETE" }).catch(() => undefined);
     setEntries([]);
     setProjects(defaultProjects);
     setLearningExamples([]);
@@ -496,6 +457,7 @@ export function WorklogApp() {
 
               <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
+                <div className="mt-4 flex items-center justify-between border-b border-[#dfe7dc] pb-4"><span className="text-sm font-medium">Dagens rapportering</span><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${todayHours >= HOURS_PER_WEEKDAY ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{todayHours >= HOURS_PER_WEEKDAY ? "Klart" : `${round(todayHours)} / ${HOURS_PER_WEEKDAY} h`}</span></div>
                 <div className="mt-2 flex items-end gap-2"><strong className="text-5xl font-semibold tracking-[-.05em]">{round(totalHours)}</strong><span className="pb-1 text-[#66746d]">av {round(plannedMonthHours)} timmar</span></div>
                 <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full bg-[#176f4c]" style={{ width: `${Math.min(100, plannedMonthHours ? (totalHours / plannedMonthHours) * 100 : 0)}%` }} /></div>
                 <p className="mt-2 text-xs text-[#66746d]">{monthWeekdays} vardagar × {HOURS_PER_WEEKDAY} h · {round(remainingMonthHours)} h kvar att logga</p>
@@ -505,12 +467,7 @@ export function WorklogApp() {
               </div>
             </section>
 
-            <section className="mt-5 grid gap-5 md:grid-cols-2">
-              <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Dagens rapportering</p><h2 className="mt-1 text-xl font-semibold">{dayLabel(today)}</h2></div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${todayHours >= HOURS_PER_WEEKDAY ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{todayHours >= HOURS_PER_WEEKDAY ? "Klart" : "Pågår"}</span></div>
-                <p className="mt-4 text-2xl font-semibold">{round(todayHours)} <span className="text-base font-normal text-[#66746d]">av {HOURS_PER_WEEKDAY} h</span></p>
-                <p className="mt-1 text-sm text-[#66746d]">Du kan lägga till flera poster samma dag. Statusen blir klar när du når {HOURS_PER_WEEKDAY} timmar.</p>
-              </div>
+            <section className="mt-5">
               {selectedMonth === monthKey() && <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Att rapportera</p><h2 className="mt-1 text-xl font-semibold">Ej rapporterade vardagar</h2></div><CalendarDays className="text-[#65d39a]" size={20} /></div>{missingWeekdays.length === 0 ? <p className="mt-4 text-sm text-[#65d39a]">Alla vardagar hittills är rapporterade.</p> : <div className="mt-4 flex flex-wrap gap-2">{missingWeekdays.map((date) => <span key={date} className="rounded-lg bg-[#f7f9f5] px-2.5 py-1.5 text-xs text-[#66746d]">{dayLabel(date)} · {isoWeek(date).label}</span>)}</div>}</div>}
             </section>
 

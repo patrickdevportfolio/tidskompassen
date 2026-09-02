@@ -29,3 +29,11 @@ export async function PUT(request: Request) {
   }
   return NextResponse.json({ ok: true });
 }
+
+export async function DELETE(request: Request) {
+  if (!(await authorized(request))) return NextResponse.json({ error: "Ej inloggad." }, { status: 401 });
+  if (!db) return NextResponse.json({ error: "Turso är inte konfigurerat." }, { status: 503 });
+  await ensureSchema();
+  await db.execute("DELETE FROM app_state");
+  return NextResponse.json({ ok: true });
+}
