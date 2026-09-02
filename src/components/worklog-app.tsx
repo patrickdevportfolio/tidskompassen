@@ -149,6 +149,7 @@ export function WorklogApp() {
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
+  const [monthDeleteArmed, setMonthDeleteArmed] = useState(false);
   const [remoteReady, setRemoteReady] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [reportPromptOpen, setReportPromptOpen] = useState(false);
@@ -243,10 +244,12 @@ export function WorklogApp() {
     : null;
   const currentMonthlyText = monthlyTexts[selectedMonth] || {};
   const hasLocalData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects), [entries.length, learningExamples.length, monthlyTexts, projects]);
+  const hasSelectedMonthData = monthEntries.length > 0 || Boolean(monthlyTexts[selectedMonth]);
 
   function shiftMonth(delta: number) {
     const [year, month] = selectedMonth.split("-").map(Number);
     setSelectedMonth(monthKey(new Date(year, month - 1 + delta, 1)));
+    setMonthDeleteArmed(false);
   }
 
   async function interpret() {
@@ -426,7 +429,25 @@ export function WorklogApp() {
     setAiUsage(null);
     setSelectedMonth(monthKey());
     setResetArmed(false);
-    setNotice("All lokal användardata är rensad. Du kan börja om från början.");
+    setMonthDeleteArmed(false);
+    setNotice("All användardata är raderad från databasen. Du kan börja om från början.");
+  }
+
+  function deleteSelectedMonth() {
+    const deletedMonth = monthLabel(selectedMonth);
+    setEntries((current) => current.filter((entry) => !entry.date.startsWith(selectedMonth)));
+    setMonthlyTexts((current) => {
+      const next = { ...current };
+      delete next[selectedMonth];
+      return next;
+    });
+    if (preview?.some((entry) => entry.date.startsWith(selectedMonth))) {
+      setPreview(null);
+      setEditingId(null);
+      setAiUsage(null);
+    }
+    setMonthDeleteArmed(false);
+    setNotice(`${deletedMonth.charAt(0).toLocaleUpperCase("sv-SE")}${deletedMonth.slice(1)} är raderad. Inlärningen och övriga månader finns kvar.`);
   }
 
   async function generate(kind: "summary" | "run-explanation"): Promise<string | null> {
@@ -524,7 +545,7 @@ export function WorklogApp() {
           </>}
 
           {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
-          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
+          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
           </>}
         </div>
       </main>
@@ -665,23 +686,31 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
   </section>;
 }
 
-function Projects({ projects, learningExamples, hasLocalData, resetArmed, onDeleteLearning, onClearLearning, onExportLearning, onExport, onImport, onArmReset, onCancelReset, onConfirmReset }: { projects: Project[]; learningExamples: LearningExample[]; hasLocalData: boolean; resetArmed: boolean; onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExportLearning: () => void; onExport: () => void; onImport: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void }) {
+function Projects({ projects, learningExamples, selectedMonth, hasSelectedMonthData, monthDeleteArmed, hasLocalData, resetArmed, onDeleteLearning, onClearLearning, onExportLearning, onExport, onImport, onArmMonthDelete, onCancelMonthDelete, onConfirmMonthDelete, onArmReset, onCancelReset, onConfirmReset }: {
+  projects: Project[]; learningExamples: LearningExample[]; selectedMonth: string; hasSelectedMonthData: boolean; monthDeleteArmed: boolean; hasLocalData: boolean; resetArmed: boolean;
+  onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExportLearning: () => void; onExport: () => void; onImport: () => void;
+  onArmMonthDelete: () => void; onCancelMonthDelete: () => void; onConfirmMonthDelete: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void;
+}) {
   return <section className="animate-rise">
-    <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Varje post som du bekräftar blir dessutom ett lokalt exempel som hjälper Tidskompassen att välja rätt nästa gång.</p></div>
+    <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Ett bekräftat val kan sparas som exempel i Turso och hjälpa Tidskompassen att välja rätt nästa gång.</p></div>
     <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><span className="size-4 rounded-full" style={{ background: project.color }} /><h2 className="font-semibold">{project.name}</h2></div><p className="mt-4 text-sm leading-6 text-[#66746d]">{project.description}</p>{project.countsAsRun && <div className="mt-4 flex items-center justify-between rounded-xl bg-[#f7f9f5] px-3 py-2 text-sm"><span className="text-[#66746d]">Räknas som Run</span><strong>{RUN_LIMIT} % Run totalt / {OTHER_PROJECTS_TARGET} % övrigt</strong></div>}</article>)}</div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel, bara i den här webbläsaren.</p></div></div><div className="flex flex-wrap items-center gap-3"><button onClick={onExportLearning} disabled={!learningExamples.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-3 py-2 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Download size={15} /> Ladda ner inlärning</button>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Rensa alla</button>}</div></div>
-      <p className="mt-4 rounded-xl bg-[#f7f9f5] p-4 text-sm leading-6 text-[#66746d]">Inlärningsfilen innehåller bekräftade exempel och deras projektkopplingar, men inte själva tidrapporten eller månadssammanfattningarna. Bifoga JSON-filen i en Codex-uppgift så kan reglerna granskas och hårdkodas.</p>
-      {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du trycker “Ja, bekräfta” börjar den lokala inlärningen.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
+      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel sparade i Turso · maximalt 100.</p></div></div><div className="flex flex-wrap items-center gap-3"><button onClick={onExportLearning} disabled={!learningExamples.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-3 py-2 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Download size={15} /> Ladda ner inlärning</button>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Glöm all inlärning</button>}</div></div>
+      <p className="mt-4 rounded-xl bg-[#f7f9f5] p-4 text-sm leading-6 text-[#66746d]">Beskrivning och valt projekt sparas bara när kombinationen tillför något nytt. Nästa gång används liknande exempel som stöd för projektvalet. Inlärningsfilen kan bifogas i en Codex-uppgift om du vill granska och hårdkoda reglerna.</p>
+      {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du bekräftar en post kan Tidskompassen börja känna igen liknande beskrivningar.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
     </div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6">
-      <div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Säkerhetskopia</h2><p className="text-sm text-[#66746d]">Spara allt som JSON och återställ det om webbläsarens lagring försvinner.</p></div></div>
+      <div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Säkerhetskopia</h2><p className="text-sm text-[#66746d]">Ladda ner en extra JSON-kopia av informationen som finns i Turso.</p></div></div>
       <div className="mt-5 flex flex-wrap gap-3"><button onClick={onExport} disabled={!hasLocalData} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"><Download size={16} /> Spara backup</button><button onClick={onImport} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold"><Upload size={16} /> Återställ backup</button></div>
       {!hasLocalData && <p className="mt-3 text-xs text-[#66746d]">Spara-knappen aktiveras när det finns tidsposter, inlärning, sammanfattningar eller egna projektinställningar.</p>}
     </div>
+    <div className="mt-5 rounded-[1.5rem] border border-[#8a6741] bg-[#2c261d] p-6">
+      <div className="flex items-center gap-3"><CalendarDays className="text-amber-300" /><div><h2 className="font-semibold capitalize">Radera {monthLabel(selectedMonth)}</h2><p className="text-sm text-[#c8baa5]">Tar bort månadens tidsposter, sammanfattning och Run-förklaring. Andra månader och all inlärning lämnas kvar.</p></div></div>
+      {monthDeleteArmed ? <div className="mt-5 rounded-xl border border-[#8a6741] bg-[#211c16] p-4"><p className="text-sm font-semibold text-amber-100">Är du säker på att du vill radera hela {monthLabel(selectedMonth)}?</p><div className="mt-4 flex flex-wrap gap-3"><button onClick={onCancelMonthDelete} className="focus-ring rounded-xl border border-[#6e604e] px-4 py-2.5 text-sm font-semibold">Avbryt</button><button onClick={onConfirmMonthDelete} className="focus-ring flex items-center gap-2 rounded-xl bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white"><Trash2 size={16} /> Ja, radera månaden</button></div></div> : <button onClick={onArmMonthDelete} disabled={!hasSelectedMonthData} className="focus-ring mt-5 flex items-center gap-2 rounded-xl border border-[#a77b49] px-4 py-2.5 text-sm font-semibold text-amber-200 hover:bg-[#3a3023] disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={16} /> Radera vald månad</button>}
+    </div>
     <div className="mt-5 rounded-[1.5rem] border border-red-200 bg-red-50/60 p-6">
-      <div className="flex items-center gap-3"><AlertTriangle className="text-red-700" /><div><h2 className="font-semibold text-red-900">Rensa och börja om</h2><p className="text-sm text-red-800/75">Tar bort tidsposter, sammanfattningar, inlärning och egna projektinställningar från den här webbläsaren.</p></div></div>
-      {resetArmed ? <div className="mt-5 rounded-xl border border-red-200 bg-white p-4"><p className="text-sm font-semibold text-red-900">Är du säker? Spara gärna en backup först. Åtgärden kan inte ångras utan en backupfil.</p><div className="mt-4 flex flex-wrap gap-3"><button onClick={onCancelReset} className="focus-ring rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold">Avbryt</button><button onClick={onConfirmReset} className="focus-ring flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white"><Trash2 size={16} /> Ja, rensa allt</button></div></div> : <button onClick={onArmReset} disabled={!hasLocalData} className="focus-ring mt-5 flex items-center gap-2 rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"><RotateCcw size={16} /> Rensa och börja om</button>}
+      <div className="flex items-center gap-3"><AlertTriangle className="text-red-700" /><div><h2 className="font-semibold text-red-900">Radera all data</h2><p className="text-sm text-red-800/75">Tar bort samtliga månader, tidsposter, sammanfattningar, inlärning och projektinställningar från Turso.</p></div></div>
+      {resetArmed ? <div className="mt-5 rounded-xl border border-red-200 bg-white p-4"><p className="text-sm font-semibold text-red-900">Är du säker? Det här raderar allt och kan inte ångras utan en backupfil.</p><div className="mt-4 flex flex-wrap gap-3"><button onClick={onCancelReset} className="focus-ring rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold">Avbryt</button><button onClick={onConfirmReset} className="focus-ring flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white"><Trash2 size={16} /> Ja, radera allt</button></div></div> : <button onClick={onArmReset} disabled={!hasLocalData} className="focus-ring mt-5 flex items-center gap-2 rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"><RotateCcw size={16} /> Radera all data</button>}
     </div>
   </section>;
 }
