@@ -469,13 +469,7 @@ export function WorklogApp() {
               </div>
             </section>
 
-            <section className="mt-7 grid gap-5 lg:grid-cols-[1fr_.8fr]">
-              <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-                <div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Projektfördelning av loggad tid</p><h2 className="mt-1 text-xl font-semibold">Den här månaden</h2></div><button onClick={() => setTab("history")} className="focus-ring text-sm font-medium text-[#176f4c]">Visa historik</button></div>
-                <div className="mt-6 flex h-5 overflow-hidden rounded-full bg-[#edf2eb]">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} style={{ width: `${item.share}%`, background: item.color }} title={`${item.name}: ${round(item.share)} %`} />)}</div>
-                {totalHours === 0 && <EmptyState />}
-                {totalHours > 0 && <div className="mt-6 grid gap-3 sm:grid-cols-2">{stats.filter((item) => item.hours > 0).map((item) => <div key={item.id} className="flex items-center justify-between rounded-xl bg-[#f7f9f5] px-4 py-3 text-sm"><span className="flex items-center gap-2"><i className="size-2 rounded-full" style={{ background: item.color }} />{item.name}</span><strong>{round(item.share)} %</strong></div>)}</div>}
-              </div>
+            <section className="mt-7">
               <div className={`rounded-[1.5rem] border p-6 shadow-sm ${runOverLimit ? "border-red-200 bg-red-50" : "border-[#dfe7dc] bg-white"}`}>
                 <div className="flex items-start justify-between gap-3"><div><p className="text-sm text-[#66746d]">App Core – Run av hela månaden</p><h2 className="mt-1 text-3xl font-semibold">{round(runShareOfMonth)} %</h2><p className="mt-1 text-xs text-[#66746d]">{round(runHours)} av maximalt {round(runBudgetHours)} h</p></div><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${runOverLimit ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>{runOverLimit ? "Över budget" : "Inom budget"}</span></div>
                 <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className={`h-full rounded-full ${runOverLimit ? "bg-red-600" : "bg-[#176f4c]"}`} style={{ width: `${Math.min(100, runBudgetHours ? (runHours / runBudgetHours) * 100 : 0)}%` }} /></div>
