@@ -440,8 +440,8 @@ export function WorklogApp() {
         <div className="mx-auto max-w-6xl px-4 py-7 sm:px-8 lg:px-10 lg:py-10">
           {notice && <div role="status" className="mb-5 flex items-start justify-between gap-4 rounded-xl border border-[#dfe7dc] bg-white px-4 py-3 text-sm shadow-sm"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Stäng">×</button></div>}
           {tab === "overview" && <>
-            <section className="grid gap-5 xl:grid-cols-[1.35fr_.65fr]">
-              <div className="rounded-[1.75rem] bg-[#173f2d] p-6 text-white shadow-[0_18px_50px_rgba(23,63,45,.13)] sm:p-8">
+            <section className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,.65fr)]">
+              <div className="min-w-0 rounded-[1.75rem] bg-[#173f2d] p-6 text-white shadow-[0_18px_50px_rgba(23,63,45,.13)] sm:p-8">
                 <div className="flex items-center justify-between"><span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/75">AI-assistent</span><Sparkles size={20} className="text-[#c9f270]" /></div>
                 <h1 className="mt-6 text-3xl font-semibold tracking-[-.04em] sm:text-4xl">Vad har du jobbat med?</h1>
                 <textarea value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); if (!busy && input.trim()) interpret(); } }} rows={4} placeholder="Exempel: Idag jobbade jag två timmar med loginbuggen och tre timmar med New Markets…" className="focus-ring mt-5 w-full resize-none rounded-2xl border border-white/15 bg-white/10 p-4 text-base leading-7 text-white outline-none placeholder:text-white/40" />
@@ -453,9 +453,9 @@ export function WorklogApp() {
                 {promptHistory.length > 0 && <div className="mt-5 max-w-full space-y-2 overflow-hidden border-t border-white/10 pt-4"><p className="text-xs font-medium uppercase tracking-[.12em] text-white/45">Pågående konversation</p>{promptHistory.map((message, index) => <div key={`${index}-${message}`} className="flex min-w-0 max-w-full items-center gap-3 overflow-hidden rounded-xl bg-white/10 px-3 py-2.5"><p className="min-w-0 flex-1 truncate text-sm text-white/75" title={message}>{message}</p><button onClick={() => { setInput(message); setPromptHistory((current) => current.filter((_, itemIndex) => itemIndex !== index)); }} className="focus-ring flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#c9f270]"><RotateCcw size={13} /> Ta tillbaka</button></div>)}</div>}
               </div>
 
-              {preview && <div className="xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} runWarning={previewRunWarning} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
+              {preview && <div className="min-w-0 max-w-full overflow-hidden xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} runWarning={previewRunWarning} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
 
-              <div className="rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
+              <div className="min-w-0 rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
                 <div className="mt-4 flex items-center justify-between border-b border-[#dfe7dc] pb-4"><span className="text-sm font-medium">Dagens rapportering</span><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${todayHours >= HOURS_PER_WEEKDAY ? "bg-emerald-100 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{todayHours >= HOURS_PER_WEEKDAY ? "Klart" : `${round(todayHours)} / ${HOURS_PER_WEEKDAY} h`}</span></div>
                 <div className="mt-2 flex items-end gap-2"><strong className="text-5xl font-semibold tracking-[-.05em]">{round(totalHours)}</strong><span className="pb-1 text-[#66746d]">av {round(plannedMonthHours)} timmar</span></div>
@@ -513,7 +513,7 @@ function MonthPicker({ value, onChange }: { value: string; onChange: (delta: num
 }
 
 function NavButton({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
-  return <button onClick={onClick} className={`focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? "bg-[#eaf4e8] text-[#176f4c]" : "text-[#66746d] hover:bg-[#f1f5ef]"}`}>{icon}{children}</button>;
+  return <button onClick={onClick} className={`focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? "bg-[#eaf4e8] text-[#176f4c]" : "nav-hover text-[#66746d]"}`}>{icon}{children}</button>;
 }
 function MobileNav({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
   return <button onClick={onClick} className={`focus-ring flex flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium ${active ? "text-[#176f4c]" : "text-[#7b8982]"}`}>{icon}{children}</button>;
@@ -526,22 +526,22 @@ function StatBar({ item }: { item: Project & { hours: number; share: number } })
 function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; runWarning: string | null; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
   const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
   const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
-  return <section className="mt-7 animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
+  return <section className="mt-7 min-w-0 max-w-full overflow-hidden animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
     <div className="flex items-start justify-between gap-4">
       <div>
         <p className="flex items-center gap-2 text-sm font-medium text-[#176f4c]"><Brain size={16} /> Kontrollera och lär Tidskompassen</p>
         <h2 className="mt-1 text-2xl font-semibold tracking-[-.025em]">Stämmer det här?</h2>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. Först när du bekräftar sparas posten och ditt val blir ett lokalt exempel till nästa gång.</p>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. Först när du bekräftar sparas posten och ditt val blir ett inlärningsexempel till nästa gång.</p>
       </div>
       <div className="shrink-0 text-right"><span className="inline-block rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>{usage && <div className="mt-2"><p className="text-xs font-semibold text-[#176f4c]">AI-kostnad: {usage.estimatedCostUsd === null ? "pris saknas" : `≈ ${formatUsd(usage.estimatedCostUsd)}`}</p><p className="mt-0.5 text-[11px] text-[#7b8982]">{usage.calls} {usage.calls === 1 ? "anrop" : "anrop"} · {usage.inputTokens} in / {usage.outputTokens} ut · {usage.model}</p></div>}</div>
     </div>
     {runWarning && <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900"><p className="font-semibold">Run-varning</p><p className="mt-1">{runWarning}</p></div>}
-    <div className="mt-5 space-y-4">{entries.map((entry, index) => <div key={index} className="grid gap-3 rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_1fr_90px_auto]">
-      <input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
-      <select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
-      <input aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
+    <div className="mt-5 min-w-0 space-y-4">{entries.map((entry, index) => <div key={index} className="grid min-w-0 max-w-full gap-3 overflow-hidden rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_minmax(0,1fr)_90px_auto]">
+      <input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
+      <select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
+      <input aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
       <button onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button>
-      <input aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm sm:col-span-4" />
+      <input aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm sm:col-span-4" />
     </div>)}</div>
     <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
       <span className="text-xs text-[#66746d]">{editing ? "Din ändring ersätter den tidigare posten efter bekräftelse." : "Inget sparas utan din bekräftelse."}</span>
