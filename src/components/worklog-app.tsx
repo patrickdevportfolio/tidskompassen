@@ -157,6 +157,7 @@ export function WorklogApp() {
   const [listening, setListening] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
   const [remoteReady, setRemoteReady] = useState(false);
+  const [dataLoading, setDataLoading] = useState(true);
   const [reportPromptOpen, setReportPromptOpen] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -170,8 +171,11 @@ export function WorklogApp() {
       if (data?.projects) setProjects(data.projects);
       if (data?.learningExamples) setLearningExamples(data.learningExamples);
       if (data?.monthlyTexts) setMonthlyTexts(data.monthlyTexts);
+    }).catch(() => undefined).finally(() => {
+      if (cancelled) return;
       setRemoteReady(true);
-    }).catch(() => setRemoteReady(true));
+      setDataLoading(false);
+    });
     return () => { cancelled = true; };
   }, [loaded]);
 
@@ -476,6 +480,7 @@ export function WorklogApp() {
 
         <div className="mx-auto max-w-6xl px-4 py-7 sm:px-8 lg:px-10 lg:py-10">
           {notice && <div role="status" className="mb-5 flex items-start justify-between gap-4 rounded-xl border border-[#dfe7dc] bg-white px-4 py-3 text-sm shadow-sm"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Stäng">×</button></div>}
+          {dataLoading ? <DashboardSkeleton /> : <>
           {tab === "overview" && <>
             <section className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,.65fr)]">
               <div className="min-w-0 rounded-[1.75rem] bg-[#173f2d] p-6 text-white shadow-[0_18px_50px_rgba(23,63,45,.13)] sm:p-8">
@@ -527,6 +532,7 @@ export function WorklogApp() {
 
           {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
           {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
+          </>}
         </div>
       </main>
 
@@ -585,6 +591,38 @@ function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, 
       <div className="flex gap-3"><button onClick={onCancel} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#66746d]">Avbryt</button><button onClick={onSave} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white"><Check size={17} /> Ja, bekräfta</button></div>
     </div>
   </section>;
+}
+
+function SkeletonLine({ className = "" }: { className?: string }) {
+  return <span className={`block rounded-full bg-[#304037] ${className}`} />;
+}
+
+function DashboardSkeleton() {
+  return <div role="status" aria-live="polite" aria-busy="true" className="animate-pulse">
+    <span className="sr-only">Hämtar din tidrapport från databasen…</span>
+    <section className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,.65fr)]">
+      <div className="min-h-[330px] rounded-[1.75rem] bg-[#173f2d] p-6 shadow-[0_18px_50px_rgba(23,63,45,.13)] sm:p-8">
+        <SkeletonLine className="h-6 w-24 bg-[#315b46]" />
+        <SkeletonLine className="mt-8 h-9 w-72 max-w-[80%] bg-[#315b46]" />
+        <div className="mt-6 h-32 rounded-2xl bg-[#315b46]" />
+        <div className="mt-5 flex gap-3"><SkeletonLine className="h-11 w-24 bg-[#315b46]" /><SkeletonLine className="h-11 w-36 bg-[#315b46]" /></div>
+      </div>
+      <div className="min-h-[330px] rounded-[1.75rem] border border-[#34443a] bg-[#18221d] p-6 shadow-sm sm:p-8">
+        <SkeletonLine className="h-4 w-28" />
+        <div className="mt-7 flex items-end gap-3"><SkeletonLine className="h-14 w-20" /><SkeletonLine className="mb-1 h-4 w-28" /></div>
+        <SkeletonLine className="mt-5 h-2 w-full" />
+        <SkeletonLine className="mt-3 h-3 w-52 max-w-full" />
+        <div className="mt-8 space-y-5">{["w-full", "w-4/5", "w-3/5"].map((width) => <div key={width}><div className="flex justify-between"><SkeletonLine className={`h-4 ${width}`} /><SkeletonLine className="ml-6 h-4 w-12 shrink-0" /></div><SkeletonLine className="mt-2 h-2 w-full" /></div>)}</div>
+      </div>
+    </section>
+    <section className="mt-5 rounded-[1.5rem] border border-[#34443a] bg-[#18221d] p-5 shadow-sm">
+      <div className="flex items-center justify-between"><div className="space-y-2"><SkeletonLine className="h-3 w-24" /><SkeletonLine className="h-6 w-64 max-w-[70vw]" /></div><span className="size-5 rounded-md bg-[#304037]" /></div>
+      <div className="mt-5 flex flex-wrap gap-2">{[96, 128, 112, 144].map((width) => <span key={width} className="block h-8 rounded-full bg-[#304037]" style={{ width }} />)}</div>
+    </section>
+    <section className="mt-7 grid gap-5 lg:grid-cols-2">
+      {[0, 1].map((item) => <div key={item} className="min-h-52 rounded-[1.5rem] border border-[#34443a] bg-[#18221d] p-6 shadow-sm"><div className="flex justify-between gap-4"><div className="space-y-3"><SkeletonLine className="h-4 w-44" /><SkeletonLine className="h-8 w-24" /></div><SkeletonLine className="h-7 w-24" /></div><SkeletonLine className="mt-8 h-2 w-full" /><SkeletonLine className="mt-6 h-4 w-3/4" /><SkeletonLine className="mt-3 h-4 w-1/2" /></div>)}
+    </section>
+  </div>;
 }
 
 function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 text-center"><Clock3 className="mx-auto text-[#91a098]" size={22} /><p className="mt-2 text-sm font-medium">Inga timmar loggade ännu</p><p className="mt-1 text-xs text-[#66746d]">Beskriv din arbetsdag ovan för att börja.</p></div>; }
