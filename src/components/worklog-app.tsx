@@ -26,6 +26,12 @@ const round = (value: number) => Math.round(value * 10) / 10;
 const formatUsd = (value: number) => `$${value.toFixed(value < 0.01 ? 6 : 4)}`;
 const uid = () => crypto.randomUUID();
 const normalizedWords = (text: string) => new Set(text.toLocaleLowerCase("sv-SE").split(/[^a-zåäö0-9]+/).filter((word) => word.length > 2));
+const textSimilarity = (first: string, second: string) => {
+  const firstWords = normalizedWords(first);
+  const secondWords = normalizedWords(second);
+  const shared = [...firstWords].filter((word) => secondWords.has(word)).length;
+  return { shared, score: shared / Math.max(firstWords.size, secondWords.size, 1) };
+};
 
 function weekdaysInMonth(value: string) {
   const [year, month] = value.split("-").map(Number);
@@ -103,12 +109,9 @@ function hypergeneRowText(week: WeekGroup, projectId: string) {
 }
 
 function learnedProject(text: string, examples: LearningExample[]) {
-  const words = normalizedWords(text);
   let best: { projectId: string; score: number } | null = null;
   for (const example of examples) {
-    const exampleWords = normalizedWords(example.text);
-    const shared = [...words].filter((word) => exampleWords.has(word)).length;
-    const score = shared / Math.max(words.size, exampleWords.size, 1);
+    const { shared, score } = textSimilarity(text, example.text);
     if (shared >= 2 && score >= 0.6 && (!best || score > best.score)) best = { projectId: example.projectId, score };
   }
   return best?.projectId;
@@ -329,6 +332,11 @@ export function WorklogApp() {
         const normalized = item.description.trim().toLocaleLowerCase("sv-SE");
         const existing = next.findIndex((example) => example.text.trim().toLocaleLowerCase("sv-SE") === normalized);
         if (existing >= 0 && next[existing].projectId === item.projectId) continue;
+        const alreadyLearned = next.some((example) => {
+          const similarity = textSimilarity(item.description, example.text);
+          return example.projectId === item.projectId && similarity.shared >= 2 && similarity.score >= 0.6;
+        });
+        if (alreadyLearned) continue;
         const example = { id: existing >= 0 ? next[existing].id : uid(), text: item.description.trim(), projectId: item.projectId, confirmedAt };
         if (existing >= 0) next.splice(existing, 1);
         next.unshift(example);
