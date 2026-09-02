@@ -14,6 +14,7 @@ type Tab = "overview" | "history" | "projects";
 type DayGroup = [string, WorkEntry[]];
 type WeekGroup = { key: string; label: string; days: DayGroup[]; hours: number };
 type AiUsage = { model: string; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null };
+type PreviewEntry = InterpretedEntry & { suggestedProjectId?: string };
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -145,7 +146,7 @@ export function WorklogApp() {
   const [selectedMonth, setSelectedMonth] = useState(monthKey());
   const [input, setInput] = useState("");
   const [promptHistory, setPromptHistory] = useState<string[]>([]);
-  const [preview, setPreview] = useState<InterpretedEntry[] | null>(null);
+  const [preview, setPreview] = useState<PreviewEntry[] | null>(null);
   const [aiUsage, setAiUsage] = useState<AiUsage | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -162,11 +163,12 @@ export function WorklogApp() {
   useEffect(() => {
     if (!loaded) return;
     let cancelled = false;
-    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[]; monthlyTexts?: MonthlyTexts } | null) => {
+    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[]; learningModeVersion?: number; monthlyTexts?: MonthlyTexts } | null) => {
       if (cancelled) return;
       if (data?.entries) setEntries(data.entries);
       if (data?.projects) setProjects(data.projects);
-      if (data?.learningExamples) setLearningExamples(data.learningExamples);
+      if (data?.learningModeVersion === 2 && data?.learningExamples) setLearningExamples(data.learningExamples);
+      else setLearningExamples([]);
       if (data?.monthlyTexts) setMonthlyTexts(data.monthlyTexts);
     }).catch(() => undefined).finally(() => {
       if (cancelled) return;
@@ -179,7 +181,7 @@ export function WorklogApp() {
   useEffect(() => {
     if (!remoteReady) return;
     const timer = window.setTimeout(() => {
-      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples, monthlyTexts }) })
+      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples, learningModeVersion: 2, monthlyTexts }) })
         .then(async (response) => { if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || "Databassparningen misslyckades."); } })
         .catch((error) => setNotice(error instanceof Error ? error.message : "Databassparningen misslyckades."));
     }, 250);
@@ -269,11 +271,10 @@ export function WorklogApp() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Tolkningen misslyckades.");
-      setPreview(data.entries.map((entry: Omit<InterpretedEntry, "date">) => ({
-        ...entry,
-        projectId: learnedProject(entry.description, learningExamples) || entry.projectId,
-        date: data.date,
-      })));
+      setPreview(data.entries.map((entry: Omit<InterpretedEntry, "date">) => {
+        const projectId = learnedProject(entry.description, learningExamples) || entry.projectId;
+        return { ...entry, projectId, suggestedProjectId: projectId, date: data.date };
+      }));
       if (data.usage) setAiUsage((current) => ({
         model: data.usage.model,
         calls: (current?.calls || 0) + 1,
@@ -320,15 +321,17 @@ export function WorklogApp() {
     if (proposedRunHours > runBudgetHours + 0.001) {
       setNotice(`Det här skulle ta Core Run över ${RUN_LIMIT} % av månadens planerade tid. Välj ett annat projekt i bekräftelserutan.`); return;
     }
+    const confirmedEntries = preview.map((entry) => ({ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }));
+    const corrections = preview.filter((entry) => entry.suggestedProjectId && entry.suggestedProjectId !== entry.projectId);
     if (editingId && preview.length === 1) {
-      setEntries((current) => current.map((entry) => entry.id === editingId ? { ...preview[0], id: editingId } : entry));
+      setEntries((current) => current.map((entry) => entry.id === editingId ? { ...confirmedEntries[0], id: editingId } : entry));
     } else {
-      setEntries((current) => [...current, ...preview.map((entry) => ({ ...entry, id: uid() }))]);
+      setEntries((current) => [...current, ...confirmedEntries.map((entry) => ({ ...entry, id: uid() }))]);
     }
-    setLearningExamples((current) => {
+    if (corrections.length > 0) setLearningExamples((current) => {
       const confirmedAt = new Date().toISOString();
       const next = [...current];
-      for (const item of preview) {
+      for (const item of corrections) {
         const normalized = item.description.trim().toLocaleLowerCase("sv-SE");
         const existing = next.findIndex((example) => example.text.trim().toLocaleLowerCase("sv-SE") === normalized);
         if (existing >= 0 && next[existing].projectId === item.projectId) continue;
@@ -341,10 +344,10 @@ export function WorklogApp() {
         if (existing >= 0) next.splice(existing, 1);
         next.unshift(example);
       }
-      return next.slice(0, 100);
+      return next.slice(0, 50);
     });
     setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput(""); setPromptHistory([]); setAiUsage(null);
-    setNotice("Bekräftat och sparat. Tidskompassen lär sig av ditt val till nästa gång.");
+    setNotice(corrections.length > 0 ? "Bekräftat och sparat. Din projektkorrigering är sparad till nästa gång." : "Bekräftat och sparat.");
   }
 
   function startVoice() {
@@ -360,25 +363,25 @@ export function WorklogApp() {
 
   function exportBackup() {
     if (!hasLocalData) return;
-    downloadFile(`worklog-backup-${todayIso()}.json`, JSON.stringify({ version: 3, exportedAt: new Date().toISOString(), entries, projects, learningExamples, monthlyTexts }, null, 2), "application/json");
+    downloadFile(`worklog-backup-${todayIso()}.json`, JSON.stringify({ version: 4, learningModeVersion: 2, exportedAt: new Date().toISOString(), entries, projects, learningExamples, monthlyTexts }, null, 2), "application/json");
   }
 
   function exportLearning() {
     if (!learningExamples.length) return;
-    const learning = learningExamples.map((example) => ({
+    const corrections = learningExamples.map((example) => ({
       text: example.text,
       projectId: example.projectId,
       projectName: projects.find((project) => project.id === example.projectId)?.name || example.projectId,
       confirmedAt: example.confirmedAt,
     }));
     const projectRules = projects.map(({ id, name, description, countsAsRun }) => ({ id, name, description, countsAsRun: Boolean(countsAsRun) }));
-    downloadFile(`tidskompassen-inlarning-${todayIso()}.json`, JSON.stringify({
-      format: "tidskompassen-learning",
-      version: 1,
+    downloadFile(`tidskompassen-korrigeringar-${todayIso()}.json`, JSON.stringify({
+      format: "tidskompassen-corrections",
+      version: 2,
       exportedAt: new Date().toISOString(),
-      purpose: "Bifoga filen till Codex för att granska inlärningen och föreslå hårdkodade projektregler.",
+      purpose: "Bifoga filen till Codex för att granska korrigeringarna och föreslå hårdkodade projektregler.",
       projectRules,
-      learning,
+      corrections,
     }, null, 2), "application/json");
   }
 
@@ -389,7 +392,7 @@ export function WorklogApp() {
       if (!Array.isArray(data.entries) || !Array.isArray(data.projects)) throw new Error();
       const restoredEntries = data.entries.map((entry: WorkEntry) => ({ ...entry, projectId: canonicalProjectId(entry.projectId) }));
       setEntries(restoredEntries); setProjects(defaultProjects); setNotice("Backup importerad och anpassad till de fasta projektreglerna.");
-      if (Array.isArray(data.learningExamples)) setLearningExamples(data.learningExamples.map((example: LearningExample) => ({ ...example, projectId: canonicalProjectId(example.projectId) })));
+      if (data.learningModeVersion === 2 && Array.isArray(data.learningExamples)) setLearningExamples(data.learningExamples.map((example: LearningExample) => ({ ...example, projectId: canonicalProjectId(example.projectId) })).slice(0, 50));
       else setLearningExamples([]);
       if (data.monthlyTexts && typeof data.monthlyTexts === "object") setMonthlyTexts(data.monthlyTexts);
       else setMonthlyTexts({});
@@ -553,7 +556,7 @@ export function WorklogApp() {
           </>}
 
           {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
-          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => setLearningExamples([])} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
+          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasLocalData={hasLocalData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => { if (window.confirm("Radera alla projektkorrigeringar från Turso?")) { setLearningExamples([]); setNotice("Alla projektkorrigeringar är raderade från Turso."); } }} onExportLearning={exportLearning} onExport={exportBackup} onImport={() => importRef.current?.click()} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
           </>}
         </div>
       </main>
@@ -588,15 +591,16 @@ function StatBar({ item }: { item: Project & { hours: number; share: number } })
   return <div><div className="mb-1.5 flex items-center justify-between text-sm"><span>{item.name}</span><span className="text-[#66746d]"><strong className="text-[#17231d]">{round(item.hours)} h</strong> · {round(item.share)} %</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full transition-all" style={{ width: `${item.share}%`, background: item.color }} /></div></div>;
 }
 
-function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, onCancel, onSave }: { entries: InterpretedEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; runWarning: string | null; onChange: (entries: InterpretedEntry[]) => void; onCancel: () => void; onSave: () => void }) {
+function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, onCancel, onSave }: { entries: PreviewEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; runWarning: string | null; onChange: (entries: PreviewEntry[]) => void; onCancel: () => void; onSave: () => void }) {
   const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
   const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
+  const canSaveCorrection = entries.some((entry) => Boolean(entry.suggestedProjectId));
   return <section className="mt-7 min-w-0 max-w-full overflow-hidden animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
     <div className="flex items-start justify-between gap-4">
       <div>
         <p className="flex items-center gap-2 text-sm font-medium text-[#176f4c]"><Brain size={16} /> Kontrollera och lär Tidskompassen</p>
         <h2 className="mt-1 text-2xl font-semibold tracking-[-.025em]">Stämmer det här?</h2>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. Först när du bekräftar sparas posten och ditt val blir ett inlärningsexempel till nästa gång.</p>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. {canSaveCorrection ? "Om du ändrar AI:ns projektval sparas korrigeringen när du bekräftar." : "Posten sparas först när du bekräftar."}</p>
       </div>
       <div className="shrink-0 text-right"><span className="inline-block rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>{usage && <div className="mt-2"><p className="text-xs font-semibold text-[#176f4c]">AI-kostnad: {usage.estimatedCostUsd === null ? "pris saknas" : `≈ ${formatUsd(usage.estimatedCostUsd)}`}</p><p className="mt-0.5 text-[11px] text-[#7b8982]">{usage.calls} {usage.calls === 1 ? "anrop" : "anrop"} · {usage.inputTokens} in / {usage.outputTokens} ut · {usage.model}</p></div>}</div>
     </div>
@@ -700,12 +704,12 @@ function Projects({ projects, learningExamples, selectedMonth, hasSelectedMonthD
   onArmMonthDelete: () => void; onCancelMonthDelete: () => void; onConfirmMonthDelete: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void;
 }) {
   return <section className="animate-rise">
-    <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inlärning</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger grundreglerna. Ett bekräftat val kan sparas som exempel i Turso och hjälpa Tidskompassen att välja rätt nästa gång.</p></div>
+    <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och korrigeringar</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger AI:n grundreglerna. Bara när du ändrar AI:ns föreslagna projekt sparas ett korrigerande exempel i Turso.</p></div>
     <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><span className="size-4 rounded-full" style={{ background: project.color }} /><h2 className="font-semibold">{project.name}</h2></div><p className="mt-4 text-sm leading-6 text-[#66746d]">{project.description}</p>{project.countsAsRun && <div className="mt-4 flex items-center justify-between rounded-xl bg-[#f7f9f5] px-3 py-2 text-sm"><span className="text-[#66746d]">Räknas som Run</span><strong>{RUN_LIMIT} % Run totalt / {OTHER_PROJECTS_TARGET} % övrigt</strong></div>}</article>)}</div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Det här har Tidskompassen lärt sig</h2><p className="text-sm text-[#66746d]">{learningExamples.length} bekräftade exempel sparade i Turso · maximalt 100.</p></div></div><div className="flex flex-wrap items-center gap-3"><button onClick={onExportLearning} disabled={!learningExamples.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-3 py-2 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Download size={15} /> Ladda ner inlärning</button>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Glöm all inlärning</button>}</div></div>
-      <p className="mt-4 rounded-xl bg-[#f7f9f5] p-4 text-sm leading-6 text-[#66746d]">Beskrivning och valt projekt sparas bara när kombinationen tillför något nytt. Nästa gång används liknande exempel som stöd för projektvalet. Inlärningsfilen kan bifogas i en Codex-uppgift om du vill granska och hårdkoda reglerna.</p>
-      {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga exempel ännu. När du bekräftar en post kan Tidskompassen börja känna igen liknande beskrivningar.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Glöm ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
+      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Sparade projektkorrigeringar</h2><p className="text-sm text-[#66746d]">{learningExamples.length} korrigeringar sparade i Turso · maximalt 50.</p></div></div><div className="flex flex-wrap items-center gap-3"><button onClick={onExportLearning} disabled={!learningExamples.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-3 py-2 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Download size={15} /> Ladda ner korrigeringar</button>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Radera korrigeringarna</button>}</div></div>
+      <p className="mt-4 rounded-xl bg-[#f7f9f5] p-4 text-sm leading-6 text-[#66746d]">När en ny beskrivning liknar en tidigare korrigering kan den hjälpa till att välja rätt projekt. Liknande dubletter hoppas över och bara de 50 senaste relevanta korrigeringarna behålls.</p>
+      {learningExamples.length === 0 ? <p className="mt-5 rounded-xl bg-[#f7f9f5] p-4 text-sm text-[#66746d]">Inga korrigeringar ännu. Vanliga bekräftelser sparar inget minne – bara ändringar av AI:ns projektförslag gör det.</p> : <div className="mt-5 divide-y divide-[#edf1eb]">{learningExamples.slice(0, 10).map((example) => { const project = projects.find((item) => item.id === example.projectId); return <div key={example.id} className="flex items-center gap-3 py-3"><span className="size-2 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{example.text}</p><p className="text-xs text-[#66746d]">{project?.name || example.projectId}</p></div><button onClick={() => onDeleteLearning(example.id)} aria-label={`Radera korrigeringen ${example.text}`} className="focus-ring grid size-9 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={15} /></button></div>; })}</div>}
     </div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6">
       <div className="flex items-center gap-3"><ArchiveRestore className="text-[#176f4c]" /><div><h2 className="font-semibold">Säkerhetskopia</h2><p className="text-sm text-[#66746d]">Ladda ner en extra JSON-kopia av informationen som finns i Turso.</p></div></div>
@@ -713,11 +717,11 @@ function Projects({ projects, learningExamples, selectedMonth, hasSelectedMonthD
       {!hasLocalData && <p className="mt-3 text-xs text-[#66746d]">Spara-knappen aktiveras när det finns tidsposter, inlärning, sammanfattningar eller egna projektinställningar.</p>}
     </div>
     <div className="mt-5 rounded-[1.5rem] border border-[#8a6741] bg-[#2c261d] p-6">
-      <div className="flex items-center gap-3"><CalendarDays className="text-amber-300" /><div><h2 className="font-semibold capitalize">Radera {monthLabel(selectedMonth)}</h2><p className="text-sm text-[#c8baa5]">Tar bort månadens tidsposter, sammanfattning och Run-förklaring. Andra månader och all inlärning lämnas kvar.</p></div></div>
+      <div className="flex items-center gap-3"><CalendarDays className="text-amber-300" /><div><h2 className="font-semibold capitalize">Radera {monthLabel(selectedMonth)}</h2><p className="text-sm text-[#c8baa5]">Tar bort månadens tidsposter, sammanfattning och Run-förklaring. Andra månader och korrigeringsminnet lämnas kvar.</p></div></div>
       {monthDeleteArmed ? <div className="mt-5 rounded-xl border border-[#8a6741] bg-[#211c16] p-4"><p className="text-sm font-semibold text-amber-100">Är du säker på att du vill radera hela {monthLabel(selectedMonth)}?</p><div className="mt-4 flex flex-wrap gap-3"><button onClick={onCancelMonthDelete} className="focus-ring rounded-xl border border-[#6e604e] px-4 py-2.5 text-sm font-semibold">Avbryt</button><button onClick={onConfirmMonthDelete} className="focus-ring flex items-center gap-2 rounded-xl bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white"><Trash2 size={16} /> Ja, radera månaden</button></div></div> : <button onClick={onArmMonthDelete} disabled={!hasSelectedMonthData} className="focus-ring mt-5 flex items-center gap-2 rounded-xl border border-[#a77b49] px-4 py-2.5 text-sm font-semibold text-amber-200 hover:bg-[#3a3023] disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={16} /> Radera vald månad</button>}
     </div>
     <div className="mt-5 rounded-[1.5rem] border border-red-200 bg-red-50/60 p-6">
-      <div className="flex items-center gap-3"><AlertTriangle className="text-red-700" /><div><h2 className="font-semibold text-red-900">Radera all data</h2><p className="text-sm text-red-800/75">Tar bort samtliga månader, tidsposter, sammanfattningar, inlärning och projektinställningar från Turso.</p></div></div>
+      <div className="flex items-center gap-3"><AlertTriangle className="text-red-700" /><div><h2 className="font-semibold text-red-900">Radera all data</h2><p className="text-sm text-red-800/75">Tar bort samtliga månader, tidsposter, sammanfattningar, projektkorrigeringar och projektinställningar från Turso.</p></div></div>
       {resetArmed ? <div className="mt-5 rounded-xl border border-red-200 bg-white p-4"><p className="text-sm font-semibold text-red-900">Är du säker? Det här raderar allt och kan inte ångras utan en backupfil.</p><div className="mt-4 flex flex-wrap gap-3"><button onClick={onCancelReset} className="focus-ring rounded-xl border border-[#ccd8ce] px-4 py-2.5 text-sm font-semibold">Avbryt</button><button onClick={onConfirmReset} className="focus-ring flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white"><Trash2 size={16} /> Ja, radera allt</button></div></div> : <button onClick={onArmReset} disabled={!hasLocalData} className="focus-ring mt-5 flex items-center gap-2 rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"><RotateCcw size={16} /> Radera all data</button>}
     </div>
   </section>;
