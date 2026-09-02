@@ -95,18 +95,11 @@ function shortDayLabel(value: string) {
   return label.charAt(0).toLocaleUpperCase("sv-SE") + label.slice(1);
 }
 
-function hypergeneReportText(week: WeekGroup, projects: Project[], selectedProjectId: string) {
+function hypergeneRowText(week: WeekGroup, projectId: string) {
   const weekdays = weekdaysForWeek(week);
   const entries = week.days.flatMap(([, dayEntries]) => dayEntries);
-  const selectedProjects = selectedProjectId === "all"
-    ? projects.filter((project) => entries.some((entry) => entry.projectId === project.id))
-    : projects.filter((project) => project.id === selectedProjectId);
   const formatHours = (hours: number) => String(round(hours)).replace(".", ",");
-  const rows = selectedProjects.map((project) => {
-    const dailyHours = weekdays.map((date) => entries.filter((entry) => entry.projectId === project.id && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0));
-    return [project.name, ...dailyHours.map(formatHours), formatHours(dailyHours.reduce((sum, hours) => sum + hours, 0))].join("\t");
-  });
-  return [["Projekt", ...weekdays.map(shortDayLabel), "Totalt"].join("\t"), ...rows].join("\n");
+  return weekdays.map((date) => formatHours(entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0))).join("\t");
 }
 
 function learnedProject(text: string, examples: LearningExample[]) {
@@ -631,6 +624,7 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
   const weeks = groupDaysByWeek(days);
   const [selectedWeekKey, setSelectedWeekKey] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("all");
+  const [copiedProjectId, setCopiedProjectId] = useState<string | null>(null);
   const activeWeek = weeks.find((week) => week.key === selectedWeekKey) || weeks[0];
   const weekdays = activeWeek ? weekdaysForWeek(activeWeek) : [];
   const weekEntries = activeWeek?.days.flatMap(([, dayEntries]) => dayEntries) || [];
@@ -650,21 +644,18 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
     <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Välj vecka och projekt. Tabellen följer samma ordning som du rapporterar i Hypergene.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
     {weeks.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <>
       <section className="mt-6 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-4 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="grid flex-1 gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-semibold text-[#aab8ae]">Projekt<select value={selectedProjectId} onChange={(event) => setSelectedProjectId(event.target.value)} className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-[#4a5e50] bg-[#202d25] px-3 text-sm font-medium"><option value="all">Alla rapporterade projekt</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
             <label className="text-xs font-semibold text-[#aab8ae]">Vecka<select value={activeWeek?.key || ""} onChange={(event) => setSelectedWeekKey(event.target.value)} className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-[#4a5e50] bg-[#202d25] px-3 text-sm font-medium">{weeks.map((week) => <option key={week.key} value={week.key}>{week.label} · {round(week.hours)} h</option>)}</select></label>
-          </div>
-          <button onClick={() => activeWeek && navigator.clipboard.writeText(hypergeneReportText(activeWeek, projects, selectedProjectId))} className="focus-ring flex h-11 items-center gap-2 rounded-xl border border-[#4a5e50] bg-[#202d25] px-4 text-sm font-semibold text-[#65d39a]"><Copy size={16} /> Kopiera för Hypergene</button>
         </div>
         <div className="mt-5 overflow-x-auto rounded-xl border border-[#34443a]">
-          <table className="w-full min-w-[720px] border-collapse text-sm">
-            <thead className="bg-[#202d25] text-left text-xs text-[#aab8ae]"><tr><th className="px-4 py-3 font-semibold">Projekt</th>{weekdays.map((date) => <th key={date} className="px-3 py-3 text-center font-semibold">{shortDayLabel(date)}</th>)}<th className="px-4 py-3 text-right font-semibold">Totalt</th></tr></thead>
-            <tbody className="divide-y divide-[#34443a]">{matrixProjects.map((project) => { const projectHours = weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0); return <tr key={project.id} className="hover:bg-[#202d25]"><th className="px-4 py-3 text-left font-semibold"><span className="mr-2 inline-block size-2 rounded-full" style={{ background: project.color }} />{project.name}</th>{weekdays.map((date) => { const hours = hoursFor(project.id, date); return <td key={date} className={`px-3 py-3 text-center tabular-nums ${hours ? "font-semibold text-[#edf4ee]" : "text-[#66746d]"}`}>{hours ? round(hours) : "–"}</td>; })}<td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td></tr>; })}</tbody>
-            <tfoot className="border-t border-[#4a5e50] bg-[#142019]"><tr><th className="px-4 py-3 text-left font-semibold">Totalt</th>{weekdays.map((date) => <td key={date} className="px-3 py-3 text-center font-semibold tabular-nums">{round(matrixProjects.reduce((sum, project) => sum + hoursFor(project.id, date), 0))} h</td>)}<td className="px-4 py-3 text-right font-bold tabular-nums text-[#65d39a]">{round(visibleHours)} h</td></tr></tfoot>
+          <table className="w-full min-w-[850px] border-collapse text-sm">
+            <thead className="bg-[#202d25] text-left text-xs text-[#aab8ae]"><tr><th className="px-4 py-3 font-semibold">Projekt</th>{weekdays.map((date) => <th key={date} className="px-3 py-3 text-center font-semibold">{shortDayLabel(date)}</th>)}<th className="px-4 py-3 text-right font-semibold">Totalt</th><th className="px-4 py-3"><span className="sr-only">Kopiera</span></th></tr></thead>
+            <tbody className="divide-y divide-[#34443a]">{matrixProjects.map((project) => { const projectHours = weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0); return <tr key={project.id} className="hover:bg-[#202d25]"><th className="px-4 py-3 text-left font-semibold"><span className="mr-2 inline-block size-2 rounded-full" style={{ background: project.color }} />{project.name}</th>{weekdays.map((date) => { const hours = hoursFor(project.id, date); return <td key={date} className={`px-3 py-3 text-center tabular-nums ${hours ? "font-semibold text-[#edf4ee]" : "text-[#66746d]"}`}>{hours ? round(hours) : "–"}</td>; })}<td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td><td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; await navigator.clipboard.writeText(hypergeneRowText(activeWeek, project.id)); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-28 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Kopierad" : "Kopiera raden"}</button></td></tr>; })}</tbody>
+            <tfoot className="border-t border-[#4a5e50] bg-[#142019]"><tr><th className="px-4 py-3 text-left font-semibold">Totalt</th>{weekdays.map((date) => <td key={date} className="px-3 py-3 text-center font-semibold tabular-nums">{round(matrixProjects.reduce((sum, project) => sum + hoursFor(project.id, date), 0))} h</td>)}<td className="px-4 py-3 text-right font-bold tabular-nums text-[#65d39a]">{round(visibleHours)} h</td><td /></tr></tfoot>
           </table>
         </div>
-        <p className="mt-3 text-xs leading-5 text-[#aab8ae]">Kopiera-knappen skapar tab-separerade kolumner med svenska decimalkomman, redo att klistra in rad för rad.</p>
+        <p className="mt-3 text-xs leading-5 text-[#aab8ae]">Varje rad kopierar måndag–fredag som fem tab-separerade värden. Även tomma dagar följer med som 0, redo att klistra in som en hel vecka i Hypergene.</p>
       </section>
 
       <section className="mt-6"><div className="mb-3 flex items-center justify-between px-1"><div><p className="text-sm font-medium text-[#176f4c]">Underlag</p><h2 className="mt-0.5 text-xl font-semibold">Detaljer för {activeWeek?.label.toLocaleLowerCase("sv-SE")}</h2></div><strong className="text-sm">{round(visibleHours)} h</strong></div>
