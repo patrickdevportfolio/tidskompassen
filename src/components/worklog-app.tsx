@@ -165,17 +165,18 @@ export function WorklogApp() {
   }, [monthEntries]);
   const today = todayIso();
   const todayHours = entries.filter((entry) => entry.date === today).reduce((sum, entry) => sum + entry.hours, 0);
-  const missingWeekdays = useMemo(() => {
+  const incompleteWeekdays = useMemo(() => {
     if (selectedMonth !== monthKey()) return [];
     const [year, month] = selectedMonth.split("-").map(Number);
-    const missing: string[] = [];
+    const incomplete: { date: string; hours: number; percent: number }[] = [];
     const daysInMonth = new Date(year, month, 0).getDate();
     for (let day = 1; day <= daysInMonth; day += 1) {
       const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const weekday = new Date(`${date}T12:00:00`).getDay();
-      if (weekday > 0 && weekday < 6 && date <= today && !monthEntries.some((entry) => entry.date === date)) missing.push(date);
+      const hours = monthEntries.filter((entry) => entry.date === date).reduce((sum, entry) => sum + entry.hours, 0);
+      if (weekday > 0 && weekday < 6 && date <= today && hours < HOURS_PER_WEEKDAY) incomplete.push({ date, hours, percent: Math.round((hours / HOURS_PER_WEEKDAY) * 100) });
     }
-    return missing;
+    return incomplete;
   }, [monthEntries, selectedMonth, today]);
   useEffect(() => {
     if (!loaded || !monthEntries.length || selectedMonth !== monthKey()) return;
@@ -254,6 +255,8 @@ export function WorklogApp() {
     setPromptHistory([]);
     setAiUsage(null);
     setPreview([{ date: todayIso(), projectId: projects[0]?.id || "app-core-run-lifecycle", hours: 1, description: "" }]);
+    setTab("overview");
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   }
 
   function editEntry(entry: WorkEntry) {
@@ -470,7 +473,7 @@ export function WorklogApp() {
             </section>
 
             <section className="mt-5">
-              {selectedMonth === monthKey() && <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Att rapportera</p><h2 className="mt-1 text-xl font-semibold">Ej rapporterade vardagar</h2></div><CalendarDays className="text-[#65d39a]" size={20} /></div>{missingWeekdays.length === 0 ? <p className="mt-4 text-sm text-[#65d39a]">Alla vardagar hittills är rapporterade.</p> : <div className="mt-4 flex flex-wrap gap-2">{missingWeekdays.map((date) => <span key={date} className="rounded-lg bg-[#f7f9f5] px-2.5 py-1.5 text-xs text-[#66746d]">{dayLabel(date)} · {isoWeek(date).label}</span>)}</div>}</div>}
+              {selectedMonth === monthKey() && <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Att rapportera</p><h2 className="mt-1 text-xl font-semibold">Ej färdigrapporterade vardagar</h2></div><CalendarDays className="text-[#65d39a]" size={20} /></div>{incompleteWeekdays.length === 0 ? <p className="mt-4 text-sm text-[#65d39a]">Alla vardagar hittills är rapporterade till 100 %.</p> : <div className="mt-4 flex flex-wrap gap-2">{incompleteWeekdays.map((item) => <span key={item.date} className="rounded-lg bg-[#f7f9f5] px-2.5 py-1.5 text-xs text-[#66746d]">{dayLabel(item.date)} · {isoWeek(item.date).label} · <strong className={item.hours > 0 ? "text-amber-300" : "text-[#aab8ae]"}>{item.percent} % rapporterat</strong></span>)}</div>}</div>}
             </section>
 
             <section className="mt-7">
