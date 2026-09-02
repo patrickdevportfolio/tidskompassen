@@ -77,6 +77,38 @@ function weeklyReportText(week: WeekGroup, projects: Project[]) {
   return `${week.label} – ${round(week.hours)} h\n${weekDays}`;
 }
 
+function weekdaysForWeek(week: WeekGroup) {
+  const firstDate = [...week.days].map(([date]) => date).sort()[0];
+  if (!firstDate) return [];
+  const date = new Date(`${firstDate}T12:00:00Z`);
+  const monday = new Date(date);
+  monday.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return Array.from({ length: 5 }, (_, index) => {
+    const weekday = new Date(monday);
+    weekday.setUTCDate(monday.getUTCDate() + index);
+    return weekday.toISOString().slice(0, 10);
+  });
+}
+
+function shortDayLabel(value: string) {
+  const label = new Intl.DateTimeFormat("sv-SE", { weekday: "short", day: "numeric", month: "short" }).format(new Date(`${value}T12:00:00Z`));
+  return label.charAt(0).toLocaleUpperCase("sv-SE") + label.slice(1);
+}
+
+function hypergeneReportText(week: WeekGroup, projects: Project[], selectedProjectId: string) {
+  const weekdays = weekdaysForWeek(week);
+  const entries = week.days.flatMap(([, dayEntries]) => dayEntries);
+  const selectedProjects = selectedProjectId === "all"
+    ? projects.filter((project) => entries.some((entry) => entry.projectId === project.id))
+    : projects.filter((project) => project.id === selectedProjectId);
+  const formatHours = (hours: number) => String(round(hours)).replace(".", ",");
+  const rows = selectedProjects.map((project) => {
+    const dailyHours = weekdays.map((date) => entries.filter((entry) => entry.projectId === project.id && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0));
+    return [project.name, ...dailyHours.map(formatHours), formatHours(dailyHours.reduce((sum, hours) => sum + hours, 0))].join("\t");
+  });
+  return [["Projekt", ...weekdays.map(shortDayLabel), "Totalt"].join("\t"), ...rows].join("\n");
+}
+
 function learnedProject(text: string, examples: LearningExample[]) {
   const words = normalizedWords(text);
   let best: { projectId: string; score: number } | null = null;
@@ -559,12 +591,48 @@ function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 
 
 function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
   const weeks = groupDaysByWeek(days);
+  const [selectedWeekKey, setSelectedWeekKey] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState("all");
+  const activeWeek = weeks.find((week) => week.key === selectedWeekKey) || weeks[0];
+  const weekdays = activeWeek ? weekdaysForWeek(activeWeek) : [];
+  const weekEntries = activeWeek?.days.flatMap(([, dayEntries]) => dayEntries) || [];
+  const matrixProjects = selectedProjectId === "all"
+    ? projects.filter((project) => weekEntries.some((entry) => entry.projectId === project.id))
+    : projects.filter((project) => project.id === selectedProjectId);
+  const detailDays = (activeWeek?.days || []).map(([date, entries]) => [
+    date,
+    selectedProjectId === "all" ? entries : entries.filter((entry) => entry.projectId === selectedProjectId),
+  ] as DayGroup).filter(([, entries]) => entries.length > 0);
+  const hoursFor = (projectId: string, date: string) => weekEntries
+    .filter((entry) => entry.projectId === projectId && entry.date === date)
+    .reduce((sum, entry) => sum + entry.hours, 0);
+  const visibleHours = matrixProjects.reduce((total, project) => total + weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0), 0);
+
   return <section className="animate-rise">
-    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Kopiera en hel vecka eller använd de korta noteringarna när du rapporterar tiden.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
-    {weeks.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <div className="mt-5 space-y-5">{weeks.map((week) => <section key={week.key}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1"><div><h2 className="text-xl font-semibold">{week.label}</h2><p className="text-sm text-[#66746d]">Totalt {round(week.hours)} h</p></div><button onClick={() => navigator.clipboard.writeText(weeklyReportText(week, projects))} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] bg-white px-3 py-2 text-sm font-semibold text-[#176f4c]"><Copy size={15} /> Kopiera veckan</button></div>
-      <div className="space-y-2">{week.days.map(([date, dayEntries]) => <article key={date} className="rounded-2xl border border-[#dfe7dc] bg-white p-4 shadow-sm sm:p-5"><div className="flex items-center justify-between"><h3 className="font-semibold capitalize">{dayLabel(date)}</h3><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-2 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-start gap-2 py-2.5"><span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><p className="text-sm font-semibold">{project?.name || entry.projectId}</p><strong className="shrink-0 text-sm">{round(entry.hours)} h</strong></div><p className="mt-0.5 text-sm leading-5 text-[#66746d]"><span className="font-medium text-[#4d5c54]">Kort:</span> {entry.description}</p></div><div className="flex shrink-0"><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-8 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={14} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-8 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={14} /></button></div></div>; })}</div></article>)}</div>
-    </section>)}</div>}
+    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Välj vecka och projekt. Tabellen följer samma ordning som du rapporterar i Hypergene.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
+    {weeks.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <>
+      <section className="mt-6 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-4 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="grid flex-1 gap-3 sm:grid-cols-2">
+            <label className="text-xs font-semibold text-[#aab8ae]">Projekt<select value={selectedProjectId} onChange={(event) => setSelectedProjectId(event.target.value)} className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-[#4a5e50] bg-[#202d25] px-3 text-sm font-medium"><option value="all">Alla rapporterade projekt</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+            <label className="text-xs font-semibold text-[#aab8ae]">Vecka<select value={activeWeek?.key || ""} onChange={(event) => setSelectedWeekKey(event.target.value)} className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-[#4a5e50] bg-[#202d25] px-3 text-sm font-medium">{weeks.map((week) => <option key={week.key} value={week.key}>{week.label} · {round(week.hours)} h</option>)}</select></label>
+          </div>
+          <button onClick={() => activeWeek && navigator.clipboard.writeText(hypergeneReportText(activeWeek, projects, selectedProjectId))} className="focus-ring flex h-11 items-center gap-2 rounded-xl border border-[#4a5e50] bg-[#202d25] px-4 text-sm font-semibold text-[#65d39a]"><Copy size={16} /> Kopiera för Hypergene</button>
+        </div>
+        <div className="mt-5 overflow-x-auto rounded-xl border border-[#34443a]">
+          <table className="w-full min-w-[720px] border-collapse text-sm">
+            <thead className="bg-[#202d25] text-left text-xs text-[#aab8ae]"><tr><th className="px-4 py-3 font-semibold">Projekt</th>{weekdays.map((date) => <th key={date} className="px-3 py-3 text-center font-semibold">{shortDayLabel(date)}</th>)}<th className="px-4 py-3 text-right font-semibold">Totalt</th></tr></thead>
+            <tbody className="divide-y divide-[#34443a]">{matrixProjects.map((project) => { const projectHours = weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0); return <tr key={project.id} className="hover:bg-[#202d25]"><th className="px-4 py-3 text-left font-semibold"><span className="mr-2 inline-block size-2 rounded-full" style={{ background: project.color }} />{project.name}</th>{weekdays.map((date) => { const hours = hoursFor(project.id, date); return <td key={date} className={`px-3 py-3 text-center tabular-nums ${hours ? "font-semibold text-[#edf4ee]" : "text-[#66746d]"}`}>{hours ? round(hours) : "–"}</td>; })}<td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td></tr>; })}</tbody>
+            <tfoot className="border-t border-[#4a5e50] bg-[#142019]"><tr><th className="px-4 py-3 text-left font-semibold">Totalt</th>{weekdays.map((date) => <td key={date} className="px-3 py-3 text-center font-semibold tabular-nums">{round(matrixProjects.reduce((sum, project) => sum + hoursFor(project.id, date), 0))} h</td>)}<td className="px-4 py-3 text-right font-bold tabular-nums text-[#65d39a]">{round(visibleHours)} h</td></tr></tfoot>
+          </table>
+        </div>
+        <p className="mt-3 text-xs leading-5 text-[#aab8ae]">Kopiera-knappen skapar tab-separerade kolumner med svenska decimalkomman, redo att klistra in rad för rad.</p>
+      </section>
+
+      <section className="mt-6"><div className="mb-3 flex items-center justify-between px-1"><div><p className="text-sm font-medium text-[#176f4c]">Underlag</p><h2 className="mt-0.5 text-xl font-semibold">Detaljer för {activeWeek?.label.toLocaleLowerCase("sv-SE")}</h2></div><strong className="text-sm">{round(visibleHours)} h</strong></div>
+        {detailDays.length === 0 ? <div className="rounded-2xl border border-[#dfe7dc] bg-white p-5 text-sm text-[#66746d]">Inga poster för det valda projektet den här veckan.</div> : <div className="space-y-2">{detailDays.map(([date, dayEntries]) => <article key={date} className="rounded-2xl border border-[#dfe7dc] bg-white p-4 shadow-sm sm:p-5"><div className="flex items-center justify-between"><h3 className="font-semibold capitalize">{dayLabel(date)}</h3><strong>{round(dayEntries.reduce((sum, entry) => sum + entry.hours, 0))} h</strong></div><div className="mt-2 divide-y divide-[#edf1eb]">{dayEntries.map((entry) => { const project = projects.find((item) => item.id === entry.projectId); return <div key={entry.id} className="flex items-start gap-2 py-2.5"><span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: project?.color || "#999" }} /><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><p className="text-sm font-semibold">{project?.name || entry.projectId}</p><strong className="shrink-0 text-sm">{round(entry.hours)} h</strong></div><p className="mt-0.5 text-sm leading-5 text-[#66746d]"><span className="font-medium text-[#4d5c54]">Kort:</span> {entry.description}</p></div><div className="flex shrink-0"><button onClick={() => onEdit(entry)} aria-label="Redigera" className="focus-ring grid size-8 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={14} /></button><button onClick={() => onDelete(entry.id)} aria-label="Ta bort" className="focus-ring grid size-8 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={14} /></button></div></div>; })}</div></article>)}</div>}
+      </section>
+    </>}
   </section>;
 }
 
