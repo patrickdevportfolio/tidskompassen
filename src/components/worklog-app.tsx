@@ -129,6 +129,7 @@ export function WorklogApp() {
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
+  const [remoteReady, setRemoteReady] = useState(false);
   const [reportPromptOpen, setReportPromptOpen] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -165,6 +166,27 @@ export function WorklogApp() {
   useEffect(() => { if (loaded) localStorage.setItem(ENTRY_KEY, JSON.stringify(entries)); }, [entries, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(PROJECT_KEY, JSON.stringify(projects)); }, [projects, loaded]);
   useEffect(() => { if (loaded) localStorage.setItem(LEARNING_KEY, JSON.stringify(learningExamples)); }, [learningExamples, loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    let cancelled = false;
+    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[] } | null) => {
+      if (cancelled) return;
+      if (data?.entries) setEntries(data.entries);
+      if (data?.projects) setProjects(data.projects);
+      if (data?.learningExamples) setLearningExamples(data.learningExamples);
+      setRemoteReady(true);
+    }).catch(() => setRemoteReady(true));
+    return () => { cancelled = true; };
+  }, [loaded]);
+
+  useEffect(() => {
+    if (!remoteReady) return;
+    const timer = window.setTimeout(() => {
+      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples }) }).catch(() => undefined);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [entries, projects, learningExamples, remoteReady]);
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
   const stats = useMemo(() => projects.map((project) => {
