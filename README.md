@@ -1,6 +1,6 @@
 # Tidskompassen
 
-En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i webbläsarens `localStorage`; servern används bara för inloggning och, efter aktivt godkännande, AI-anrop.
+En personlig, mobilvänlig tidrapportör. Historik, projektdata och korrigeringsminne sparas i Turso. Servern hanterar även inloggning och AI-anrop.
 
 ## Funktioner i första versionen
 
@@ -15,31 +15,28 @@ En personlig, mobilvänlig tidrapportör. All historik och projektdata sparas i 
 - Heldag tolkas som 7,5 timmar
 - Obligatoriskt “Stämmer det här?”-steg innan en post sparas
 - Uppskattad AI-kostnad och tokenanvändning i bekräftelserutan
-- Lokal inlärning från varje bekräftad projektklassificering
+- Korrigeringsminne som bara sparas när AI:ns projektförslag ändras
 - Manuell registrering, redigering och borttagning
 - Fasta projektregler som används av AI-klassificeringen
-- Veckogrupperad historik med kort arbetsnotering och kopiering av en hel vecka
-- Separat JSON-export av lokal inlärning för granskning och hårdkodning av nya regler
-- Export och import av JSON-backup
+- Hypergene-anpassad veckohistorik med kopiering av en projektrad i taget
+- Separat JSON-export av projektkorrigeringar för granskning och hårdkodning av nya regler
 - Nedladdningsbar månadsrapport i textformat med sammanfattning, fördelning och veckovis redogörelse
-- Säker “Rensa och börja om”-funktion
+- Separat radering av vald månad samt säker radering av all data
 - Aktiva server-routes för AI-tolkning och sammanfattning
 
 AI-routes använder OpenAI Responses API från servern. Arbetstext skickas endast när användaren aktivt väljer att tolka eller generera en sammanfattning.
 
-## Bekräftelse och lokal inlärning
+## Bekräftelse och korrigeringsminne
 
-Varje ny eller ändrad post måste bekräftas med **Ja, bekräfta** innan den sparas. Den bekräftade beskrivningen och projektplaceringen sparas som ett lokalt inlärningsexempel. Vid liknande framtida beskrivningar kan Tidskompassen använda exemplen för att välja rätt projekt.
+Varje ny eller ändrad post måste bekräftas med **Ja, bekräfta** innan den sparas. En korrigering sparas endast när användaren ändrar AI:ns föreslagna projekt. Vid liknande framtida beskrivningar kan Tidskompassen använda korrigeringen för att välja rätt projekt.
 
-Exemplen lämnar inte webbläsaren, skickas inte med till AI-routen och kan granskas eller raderas under **Projekt och inlärning**. De följer med i en exporterad backup.
+Korrigeringarna sparas i Turso, skickas inte med till AI-routen och kan granskas eller raderas under **Projekt och korrigeringar**. Liknande dubletter hoppas över och högst 50 korrigeringar behålls.
 
-## Månadsrapport och backup
+## Månadsrapport
 
 När en månadssammanfattning har genererats aktiveras **Ladda ner hela rapporten**. Textfilen innehåller månadens total, AI-sammanfattning, projektfördelning, eventuell Run-förklaring och samtliga tidsposter dag för dag. Den är formaterad för att kunna skickas vidare till en chef.
 
-**Spara backup** skapar i stället en komplett JSON-säkerhetskopia med alla månader, projektinställningar, inlärningsexempel och sparade sammanfattningar. Knappen är bara aktiv när det finns användardata. **Återställ backup** är alltid tillgänglig.
-
-Under **Projekt och inlärning** finns även **Rensa och börja om**. Den kräver en extra bekräftelse innan all lokal användardata återställs.
+Under **Projekt och korrigeringar** går det att radera den valda månaden utan att påverka andra månader eller korrigeringsminnet. **Radera all data** kräver en extra bekräftelse och tar bort all appdata från Turso.
 
 ## Starta lokalt
 
@@ -77,7 +74,8 @@ För den här typen av klassificering är `gpt-4o-mini` ett rimligt och billigt 
    - `APP_USERNAME`
    - `APP_PASSWORD`
    - `AUTH_SECRET`
-   - senare även `OPENAI_API_KEY` och `AI_MODEL`
+   - `OPENAI_API_KEY` och `AI_MODEL`
+   - `TURSO_DATABASE_URL` och `TURSO_AUTH_TOKEN`
 5. Markera lösenord, auth secret och API-nyckel som **Secret**.
 6. Klicka **Deploy**. Pushar till `main` blir produktion och övriga brancher blir preview-deployments.
 
@@ -85,7 +83,6 @@ För den här typen av klassificering är `gpt-4o-mini` ett rimligt och billigt 
 
 ## Viktigt om data
 
-- Arbetshistoriken finns endast i den aktuella webbläsaren och synkas inte mellan enheter.
-- Exportera backup regelbundet.
-- En browser-data-rensning tar bort historiken om ingen backup finns.
+- Arbetshistoriken sparas i Turso och finns kvar när webbläsardata rensas.
+- Månadsrapporten kan laddas ner som textfil när den ska skickas vidare.
 - Inloggningen skyddar sidan och AI-kostnaden, men är avsedd för en personlig app—not ett fleranvändarsystem.
