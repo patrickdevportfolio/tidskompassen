@@ -7,7 +7,7 @@ En personlig, mobilvänlig tidrapportör. Historik, projektdata och korrigerings
 - Enkel serverkontrollerad inloggning med signerad HttpOnly-cookie
 - Månadsöversikt och projektprocent
 - Månadskapacitet baserad på 7,5 timmar per vardag och Run-andel beräknad mot hela månadens planerade tid
-- App Core Run › Release och Lifecycle management räknas tillsammans mot Run-gränsen på 20 procent
+- App Core Run › Release och Lifecycle management räknas tillsammans mot Run-gränsen på 19 procent. Gränsen beräknas mot den valda månadens antal vardagar × 7,5 timmar.
 - AML samt New Markets › Strong Identification (Finland och FTN) har fasta AI-regler
 - Designsystem (kodkomponenter och Storybook) samt Push notiser (hästappen och övriga appen) har fasta AI-regler
 - Text- och mikrofoninmatning

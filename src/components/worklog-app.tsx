@@ -7,8 +7,8 @@ import {
 } from "lucide-react";
 import { defaultProjects, type InterpretedEntry, type LearningExample, type MonthlyTexts, type Project, type WorkEntry } from "@/lib/types";
 
-const RUN_LIMIT = 20;
-const OTHER_PROJECTS_TARGET = 80;
+const RUN_LIMIT = 19;
+const OTHER_PROJECTS_TARGET = 81;
 const HOURS_PER_WEEKDAY = 7.5;
 type Tab = "overview" | "history" | "projects";
 type DayGroup = [string, WorkEntry[]];
@@ -105,9 +105,10 @@ function shortDayLabel(value: string) {
 function hypergeneRowText(week: WeekGroup, projectId: string) {
   const weekdays = weekdaysForWeek(week);
   const entries = week.days.flatMap(([, dayEntries]) => dayEntries);
-  const formatHours = (hours: number) => String(round(hours)).replace(".", ",");
-  return weekdays.map((date) => formatHours(entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0))).join("\t");
+  return weekdays.map((date) => hypergeneHours(entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0))).join("\t");
 }
+
+const hypergeneHours = (hours: number) => String(round(hours)).replace(".", ",");
 
 function learnedProject(text: string, examples: LearningExample[]) {
   let best: { projectId: string; score: number } | null = null;
@@ -233,7 +234,7 @@ export function WorklogApp() {
   const runShareOfMonth = plannedMonthHours ? (runHours / plannedMonthHours) * 100 : 0;
   const runOverLimit = remainingRunHours < 0;
   const runAdvice = runOverLimit
-    ? "Run är redan över 20 %. Välj ett annat projekt där det passar innan du bekräftar mer tid."
+    ? `Run är redan över ${RUN_LIMIT} %. Välj ett annat projekt där det passar innan du bekräftar mer tid.`
     : runShareOfMonth >= 15
       ? "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället?"
       : null;
@@ -243,7 +244,7 @@ export function WorklogApp() {
   const projectedRunShare = plannedMonthHours ? (projectedRunHours / plannedMonthHours) * 100 : 0;
   const previewRunWarning = preview && projectedRunShare >= 15
     ? projectedRunShare >= RUN_LIMIT
-      ? "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället? Bekräftelsen stoppas om Run går över 20 %."
+      ? `Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället? Bekräftelsen stoppas om Run går över ${RUN_LIMIT} %.`
       : "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället?"
     : null;
   const currentMonthlyText = monthlyTexts[selectedMonth] || {};
@@ -448,7 +449,7 @@ export function WorklogApp() {
     setBusy(true); setNotice("");
     try {
       const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-        kind, month: monthLabel(selectedMonth), runShareOfMonth, runOverLimit, entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
+        kind, month: monthLabel(selectedMonth), runShareOfMonth, runOverLimit, runLimit: RUN_LIMIT, entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
       }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
@@ -636,6 +637,7 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
   const [selectedWeekKey, setSelectedWeekKey] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("all");
   const [copiedProjectId, setCopiedProjectId] = useState<string | null>(null);
+  const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
   const activeWeek = weeks.find((week) => week.key === selectedWeekKey) || weeks[0];
   const weekdays = activeWeek ? weekdaysForWeek(activeWeek) : [];
   const weekEntries = activeWeek?.days.flatMap(([, dayEntries]) => dayEntries) || [];
@@ -662,11 +664,23 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
         <div className="mt-5 overflow-x-auto rounded-xl border border-[#34443a]">
           <table className="w-full min-w-[850px] border-collapse text-sm">
             <thead className="bg-[#202d25] text-left text-xs text-[#aab8ae]"><tr><th className="px-4 py-3 font-semibold">Projekt</th>{weekdays.map((date) => <th key={date} className="px-3 py-3 text-center font-semibold">{shortDayLabel(date)}</th>)}<th className="px-4 py-3 text-right font-semibold">Totalt</th><th className="px-4 py-3"><span className="sr-only">Kopiera</span></th></tr></thead>
-            <tbody className="divide-y divide-[#34443a]">{matrixProjects.map((project) => { const projectHours = weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0); return <tr key={project.id} className="hover:bg-[#202d25]"><th className="px-4 py-3 text-left font-semibold"><span className="mr-2 inline-block size-2 rounded-full" style={{ background: project.color }} />{project.name}</th>{weekdays.map((date) => { const hours = hoursFor(project.id, date); return <td key={date} className={`px-3 py-3 text-center tabular-nums ${hours ? "font-semibold text-[#edf4ee]" : "text-[#66746d]"}`}>{hours ? round(hours) : "–"}</td>; })}<td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td><td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; await navigator.clipboard.writeText(hypergeneRowText(activeWeek, project.id)); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-28 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Kopierad" : "Kopiera raden"}</button></td></tr>; })}</tbody>
+            <tbody className="divide-y divide-[#34443a]">{matrixProjects.map((project) => {
+              const projectHours = weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0);
+              return <tr key={project.id} className="hover:bg-[#202d25]">
+                <th className="px-4 py-3 text-left font-semibold"><span className="mr-2 inline-block size-2 rounded-full" style={{ background: project.color }} />{project.name}</th>
+                {weekdays.map((date) => {
+                  const hours = hoursFor(project.id, date);
+                  const cellKey = `${project.id}-${date}`;
+                  return <td key={date} className="px-1 py-1 text-center tabular-nums"><button onClick={async () => { await navigator.clipboard.writeText(hypergeneHours(hours)); setCopiedCellKey(cellKey); window.setTimeout(() => setCopiedCellKey((current) => current === cellKey ? null : current), 1500); }} aria-label={`Kopiera ${hypergeneHours(hours)} timmar för ${shortDayLabel(date)}`} title="Kopiera endast denna dags värde" className={`focus-ring inline-flex min-w-12 items-center justify-center gap-1 rounded-lg px-3 py-2 font-semibold transition hover:bg-[#304037] ${hours ? "text-[#edf4ee]" : "text-[#66746d]"}`}>{copiedCellKey === cellKey && <Check size={13} className="text-[#65d39a]" />}{hypergeneHours(hours)}</button></td>;
+                })}
+                <td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td>
+                <td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; await navigator.clipboard.writeText(hypergeneRowText(activeWeek, project.id)); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-28 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Kopierad" : "Kopiera raden"}</button></td>
+              </tr>;
+            })}</tbody>
             <tfoot className="border-t border-[#4a5e50] bg-[#142019]"><tr><th className="px-4 py-3 text-left font-semibold">Totalt</th>{weekdays.map((date) => <td key={date} className="px-3 py-3 text-center font-semibold tabular-nums">{round(matrixProjects.reduce((sum, project) => sum + hoursFor(project.id, date), 0))} h</td>)}<td className="px-4 py-3 text-right font-bold tabular-nums text-[#65d39a]">{round(visibleHours)} h</td><td /></tr></tfoot>
           </table>
         </div>
-        <p className="mt-3 text-xs leading-5 text-[#aab8ae]">Varje rad kopierar måndag–fredag som fem tab-separerade värden. Även tomma dagar följer med som 0, redo att klistra in som en hel vecka i Hypergene.</p>
+        <div className="mt-3 space-y-1 text-xs leading-5 text-[#aab8ae]"><p><strong className="text-[#c4d0c7]">Hela raden:</strong> enkelklicka på måndagscellen i Hypergene och klistra sedan in. Dubbelklick öppnar cellens textläge och kan lägga alla värden i samma cell.</p><p><strong className="text-[#c4d0c7]">En dag i taget:</strong> klicka på ett timvärde ovan för att kopiera bara den dagen. Klistra in i Hypergene, tryck Enter och fortsätt med nästa cell.</p></div>
       </section>
 
       <section className="mt-6"><div className="mb-3 flex items-center justify-between px-1"><div><p className="text-sm font-medium text-[#176f4c]">Underlag</p><h2 className="mt-0.5 text-xl font-semibold">Detaljer för {activeWeek?.label.toLocaleLowerCase("sv-SE")}</h2></div><strong className="text-sm">{round(visibleHours)} h</strong></div>
