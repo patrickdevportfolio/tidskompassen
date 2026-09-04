@@ -185,11 +185,12 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     let cancelled = false;
     fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[]; learningModeVersion?: number; monthlyTexts?: MonthlyTexts } | null) => {
       if (cancelled) return;
-      if (data?.entries) setEntries(data.entries);
-      if (data?.projects) setProjects(data.projects);
-      if (data?.learningModeVersion === 2 && data?.learningExamples) setLearningExamples(data.learningExamples);
-      else setLearningExamples([]);
-      if (data?.monthlyTexts) setMonthlyTexts(data.monthlyTexts);
+      if (data) {
+        setEntries(data.entries || []);
+        setProjects(data.projects || defaultProjects);
+        setLearningExamples(data.learningModeVersion === 2 && data.learningExamples ? data.learningExamples : []);
+        setMonthlyTexts(data.monthlyTexts || {});
+      }
     }).catch(() => undefined).finally(() => {
       if (cancelled) return;
       setRemoteReady(true);
@@ -493,7 +494,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
         </nav>
         <div className="mt-auto space-y-2">
           {developmentMode
-            ? <div className="flex items-center gap-3 rounded-xl border border-[#34443a] bg-[#142019] px-3 py-2.5 text-sm text-[#aab8ae]"><span className="size-2 rounded-full bg-[#65d39a]" /> Utvecklingsläge</div>
+            ? <div className="rounded-xl border border-[#34443a] bg-[#142019] px-3 py-2.5"><div className="flex items-center gap-3 text-sm font-medium text-[#c4d0c7]"><span className="size-2 rounded-full bg-[#65d39a]" /> Utvecklingsläge</div><p className="mt-1 pl-5 text-[11px] text-[#84948a]">Isolerad testdata</p></div>
             : <form action="/api/auth/logout" method="post"><button className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><LogOut size={17} /> Logga ut</button></form>}
         </div>
       </aside>

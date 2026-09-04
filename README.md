@@ -46,7 +46,7 @@ npm install
 npm run dev
 ```
 
-Öppna `http://localhost:3000`. Under `npm run dev` är utvecklingsläget aktivt och inloggningen hoppas över. Sätt `DEV_AUTH_BYPASS=false` i `.env.local` om du vill testa login-flödet lokalt. En produktionsbuild kräver alltid inloggning och påverkas inte av dev-inställningen.
+Öppna `http://localhost:3000`. Under `npm run dev` är utvecklingsläget aktivt och inloggningen hoppas över. Dev-läget använder ett separat `dev:`-namnområde i Turso, så tester, sparningar och radering påverkar inte den inloggade produktionsdatan. Sätt `DEV_AUTH_BYPASS=false` i `.env.local` om du vill testa login-flödet och produktionsdatan lokalt. En produktionsbuild kräver alltid inloggning och påverkas inte av dev-inställningen.
 
 Verifiera en produktionsversion med:
 
