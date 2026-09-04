@@ -157,7 +157,7 @@ type SpeechRecognitionLike = {
   onend: (() => void) | null; onerror: (() => void) | null;
 };
 
-export function WorklogApp() {
+export function WorklogApp({ developmentMode = false }: { developmentMode?: boolean }) {
   const [entries, setEntries] = useState<WorkEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>(defaultProjects);
   const [learningExamples, setLearningExamples] = useState<LearningExample[]>([]);
@@ -492,7 +492,9 @@ export function WorklogApp() {
           <NavButton active={tab === "projects"} onClick={() => setTab("projects")} icon={<Settings2 size={18} />}>Projekt</NavButton>
         </nav>
         <div className="mt-auto space-y-2">
-          <form action="/api/auth/logout" method="post"><button className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><LogOut size={17} /> Logga ut</button></form>
+          {developmentMode
+            ? <div className="flex items-center gap-3 rounded-xl border border-[#34443a] bg-[#142019] px-3 py-2.5 text-sm text-[#aab8ae]"><span className="size-2 rounded-full bg-[#65d39a]" /> Utvecklingsläge</div>
+            : <form action="/api/auth/logout" method="post"><button className="focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#66746d] hover:bg-[#f1f5ef]"><LogOut size={17} /> Logga ut</button></form>}
         </div>
       </aside>
 

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { db, ensureSchema } from "@/lib/db";
-import { COOKIE_NAME, isValidSession } from "@/lib/auth";
+import { COOKIE_NAME, isAuthorizedSession } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
 async function authorized(request: Request) {
   const token = request.headers.get("cookie")?.match(new RegExp(`${COOKIE_NAME}=([^;]+)`))?.[1];
-  return isValidSession(token);
+  return isAuthorizedSession(token);
 }
 
 function databaseError(error: unknown) {
