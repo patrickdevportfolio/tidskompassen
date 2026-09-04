@@ -15,6 +15,7 @@ type DayGroup = [string, WorkEntry[]];
 type WeekGroup = { key: string; label: string; days: DayGroup[]; hours: number };
 type AiUsage = { model: string; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null };
 type PreviewEntry = InterpretedEntry & { suggestedProjectId?: string };
+type AppStatePayload = { entries: WorkEntry[]; projects: Project[]; learningExamples: LearningExample[]; learningModeVersion: 2; monthlyTexts: MonthlyTexts };
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -149,6 +150,14 @@ function downloadFile(filename: string, content: string, type: string) {
   URL.revokeObjectURL(url);
 }
 
+async function persistAppState(payload: AppStatePayload) {
+  const response = await fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "Databassparningen misslyckades.");
+  }
+}
+
 type SpeechRecognitionEventLike = { results: ArrayLike<{ 0: { transcript: string } }> };
 type SpeechRecognitionLike = {
   lang: string; interimResults: boolean; continuous: boolean;
@@ -171,6 +180,10 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   const [aiUsage, setAiUsage] = useState<AiUsage | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [interpreting, setInterpreting] = useState(false);
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewSaving, setPreviewSaving] = useState(false);
+  const [previewError, setPreviewError] = useState("");
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
@@ -202,8 +215,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   useEffect(() => {
     if (!remoteReady) return;
     const timer = window.setTimeout(() => {
-      fetch("/api/data", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries, projects, learningExamples, learningModeVersion: 2, monthlyTexts }) })
-        .then(async (response) => { if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || "Databassparningen misslyckades."); } })
+      persistAppState({ entries, projects, learningExamples, learningModeVersion: 2, monthlyTexts })
         .catch((error) => setNotice(error instanceof Error ? error.message : "Databassparningen misslyckades."));
     }, 250);
     return () => window.clearTimeout(timer);
@@ -284,7 +296,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     const conversation = [...promptHistory, prompt];
     setPromptHistory(conversation);
     setInput("");
-    setBusy(true); setNotice("");
+    setBusy(true); setInterpreting(true); setPreviewModalOpen(true); setPreviewError(""); setNotice("");
     try {
       const response = await fetch("/api/interpret", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -303,31 +315,36 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
         outputTokens: (current?.outputTokens || 0) + data.usage.outputTokens,
         estimatedCostUsd: current?.estimatedCostUsd === null || data.usage.estimatedCostUsd === null ? null : (current?.estimatedCostUsd || 0) + data.usage.estimatedCostUsd,
       }));
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Tolkningen misslyckades."); }
-    finally { setBusy(false); }
+    } catch (error) {
+      setPreviewModalOpen(Boolean(preview));
+      setNotice(error instanceof Error ? error.message : "Tolkningen misslyckades.");
+    }
+    finally { setBusy(false); setInterpreting(false); }
   }
 
   function manualEntry() {
     setEditingId(null);
     setPromptHistory([]);
     setAiUsage(null);
+    setPreviewError("");
     setPreview([{ date: todayIso(), projectId: projects[0]?.id || "app-core-run-lifecycle", hours: 1, description: "" }]);
+    setPreviewModalOpen(true);
     setTab("overview");
-    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   }
 
   function editEntry(entry: WorkEntry) {
     setEditingId(entry.id);
     setPromptHistory([]);
     setAiUsage(null);
+    setPreviewError("");
     setPreview([{ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }]);
+    setPreviewModalOpen(true);
     setTab("overview");
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function savePreview() {
+  async function savePreview() {
     if (!preview || preview.length === 0 || preview.some((entry) => !entry.description.trim() || entry.hours <= 0)) {
-      setNotice("Fyll i beskrivning och ett positivt antal timmar."); return;
+      setPreviewError("Fyll i beskrivning och ett positivt antal timmar."); return;
     }
     const dailyTotals = new Map<string, number>();
     entries.filter((entry) => entry.id !== editingId).forEach((entry) => dailyTotals.set(entry.date, (dailyTotals.get(entry.date) || 0) + entry.hours));
@@ -335,23 +352,27 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     const previewDates = new Set(preview.map((entry) => entry.date));
     const overfullDay = [...dailyTotals.entries()].find(([date, hours]) => previewDates.has(date) && hours > HOURS_PER_WEEKDAY + 0.001);
     if (overfullDay) {
-      setNotice(`${dayLabel(overfullDay[0])} blir ${round(overfullDay[1])} timmar. En arbetsdag får högst vara ${HOURS_PER_WEEKDAY} timmar.`); return;
+      setPreviewError(`${dayLabel(overfullDay[0])} blir ${round(overfullDay[1])} timmar. En arbetsdag får högst vara ${HOURS_PER_WEEKDAY} timmar.`); return;
     }
-    const currentRunHours = entries.filter((entry) => entry.id !== editingId && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
-    const proposedRunHours = currentRunHours + preview.filter((entry) => runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
-    if (proposedRunHours > runBudgetHours + 0.001) {
-      setNotice(`Det här skulle ta Core Run över ${RUN_LIMIT} % av månadens planerade tid. Välj ett annat projekt i bekräftelserutan.`); return;
+
+    for (const affectedMonth of new Set(preview.map((entry) => entry.date.slice(0, 7)))) {
+      const existingRunHours = entries.filter((entry) => entry.id !== editingId && entry.date.startsWith(affectedMonth) && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
+      const addedRunHours = preview.filter((entry) => entry.date.startsWith(affectedMonth) && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
+      const affectedMonthBudget = weekdaysInMonth(affectedMonth) * HOURS_PER_WEEKDAY * (RUN_LIMIT / 100);
+      if (existingRunHours + addedRunHours > affectedMonthBudget + 0.001) {
+        setPreviewError(`Det här skulle ta Core Run över ${RUN_LIMIT} % i ${monthLabel(affectedMonth)}. Välj ett annat projekt innan du bekräftar.`); return;
+      }
     }
+
     const confirmedEntries = preview.map((entry) => ({ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }));
     const corrections = preview.filter((entry) => entry.suggestedProjectId && entry.suggestedProjectId !== entry.projectId);
-    if (editingId && preview.length === 1) {
-      setEntries((current) => current.map((entry) => entry.id === editingId ? { ...confirmedEntries[0], id: editingId } : entry));
-    } else {
-      setEntries((current) => [...current, ...confirmedEntries.map((entry) => ({ ...entry, id: uid() }))]);
-    }
-    if (corrections.length > 0) setLearningExamples((current) => {
+    const nextEntries = editingId && preview.length === 1
+      ? entries.map((entry) => entry.id === editingId ? { ...confirmedEntries[0], id: editingId } : entry)
+      : [...entries, ...confirmedEntries.map((entry) => ({ ...entry, id: uid() }))];
+    let nextLearningExamples = learningExamples;
+    if (corrections.length > 0) {
       const confirmedAt = new Date().toISOString();
-      const next = [...current];
+      const next = [...learningExamples];
       for (const item of corrections) {
         const normalized = item.description.trim().toLocaleLowerCase("sv-SE");
         const existing = next.findIndex((example) => example.text.trim().toLocaleLowerCase("sv-SE") === normalized);
@@ -365,10 +386,21 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
         if (existing >= 0) next.splice(existing, 1);
         next.unshift(example);
       }
-      return next.slice(0, 50);
-    });
-    setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setEditingId(null); setInput(""); setPromptHistory([]); setAiUsage(null);
-    setNotice(corrections.length > 0 ? "Bekräftat och sparat. Din projektkorrigering är sparad till nästa gång." : "Bekräftat och sparat.");
+      nextLearningExamples = next.slice(0, 50);
+    }
+
+    setPreviewSaving(true); setPreviewError("");
+    try {
+      await persistAppState({ entries: nextEntries, projects, learningExamples: nextLearningExamples, learningModeVersion: 2, monthlyTexts });
+      setEntries(nextEntries);
+      setLearningExamples(nextLearningExamples);
+      setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setPreviewModalOpen(false); setEditingId(null); setInput(""); setPromptHistory([]); setAiUsage(null);
+      setNotice(corrections.length > 0 ? "Bekräftat och sparat i databasen. Din projektkorrigering är sparad till nästa gång." : "Bekräftat och sparat i databasen.");
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : "Kunde inte spara i databasen. Försök igen.");
+    } finally {
+      setPreviewSaving(false);
+    }
   }
 
   function startVoice() {
@@ -519,11 +551,10 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
                 <div className="mt-4 flex flex-wrap gap-3">
                   <button onClick={startVoice} className={`focus-ring flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${listening ? "bg-red-100 text-red-800" : "bg-white/10 hover:bg-white/15"}`}>{listening ? <Square size={16} fill="currentColor" /> : <Mic size={17} />}{listening ? "Stoppa" : "Prata"}</button>
                   <button onClick={interpret} disabled={busy || !input.trim()} className="focus-ring flex items-center gap-2 rounded-xl bg-[#c9f270] px-5 py-3 text-sm font-semibold text-[#173f2d] transition hover:bg-[#d9ff8c] disabled:opacity-45"><Sparkles size={17} />{busy ? "Arbetar…" : "Tolka med AI"}</button>
+                  {preview && !previewModalOpen && <button onClick={() => { setPreviewError(""); setPreviewModalOpen(true); }} className="focus-ring flex items-center gap-2 rounded-xl border border-white/20 px-4 py-3 text-sm font-semibold text-white"><Check size={17} /> Visa bekräftelsen</button>}
                   <button onClick={manualEntry} className="focus-ring ml-auto flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-white/70 hover:text-white"><Plus size={17} /> Lägg till manuellt</button>
                 </div>
               </div>
-
-              {preview && <div className="min-w-0 max-w-full overflow-hidden xl:col-span-2 xl:row-start-2"><PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} runWarning={previewRunWarning} onChange={setPreview} onCancel={() => { setPreview(null); setEditingId(null); }} onSave={savePreview} /></div>}
 
               <div className="min-w-0 rounded-[1.75rem] border border-[#dfe7dc] bg-white p-6 shadow-sm sm:p-8 xl:col-start-2 xl:row-start-1">
                 <p className="text-sm font-medium text-[#66746d] capitalize">{monthLabel(selectedMonth)}</p>
@@ -569,6 +600,13 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
         <MobileNav active={tab === "history"} onClick={() => setTab("history")} icon={<CalendarDays size={20} />}>Historik</MobileNav>
         <MobileNav active={tab === "projects"} onClick={() => setTab("projects")} icon={<Settings2 size={20} />}>Projekt</MobileNav>
       </nav>
+      {(interpreting || (preview && previewModalOpen)) && <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:p-6">
+        <div role="dialog" aria-modal="true" aria-labelledby={interpreting ? undefined : "preview-dialog-title"} aria-label={interpreting ? "AI tolkar din tidrapport" : undefined} className="w-full max-w-5xl">
+          {interpreting
+            ? <PreviewSkeleton />
+            : preview && <PreviewCard entries={preview} projects={projects} editing={Boolean(editingId)} usage={aiUsage} runWarning={previewRunWarning} error={previewError} saving={previewSaving} onChange={(next) => { setPreview(next); setPreviewError(""); }} onRefine={() => { setPreviewError(""); setPreviewModalOpen(false); }} onCancel={() => { setPreview(null); setPreviewModalOpen(false); setPreviewError(""); setEditingId(null); }} onSave={savePreview} />}
+        </div>
+      </div>}
       {reportPromptOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="report-prompt-title"><div className="w-full max-w-md rounded-2xl border border-[#34443a] bg-[#18221d] p-6 shadow-2xl"><h2 id="report-prompt-title" className="text-xl font-semibold">Månadens rapport är redo</h2><p className="mt-3 text-sm leading-6 text-[#aab8ae]">Det är sista vardagen i månaden. Vill du generera en sammanfattning och ladda ner hela tidrapporten?</p><div className="mt-6 flex justify-end gap-3"><button onClick={() => setReportPromptOpen(false)} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#aab8ae]">Inte nu</button><button onClick={confirmMonthReportDownload} disabled={busy} className="focus-ring rounded-xl bg-[#c9f270] px-4 py-2.5 text-sm font-semibold text-[#173f2d] disabled:opacity-50">Ja, generera och ladda ner</button></div></div></div>}
     </div>
   );
@@ -593,30 +631,42 @@ function StatBar({ item }: { item: Project & { hours: number; share: number } })
   return <div><div className="mb-1.5 flex items-center justify-between text-sm"><span>{item.name}</span><span className="text-[#66746d]"><strong className="text-[#17231d]">{round(item.hours)} h</strong> · {round(item.share)} %</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf2eb]"><div className="h-full rounded-full transition-all" style={{ width: `${item.share}%`, background: item.color }} /></div></div>;
 }
 
-function PreviewCard({ entries, projects, editing, usage, runWarning, onChange, onCancel, onSave }: { entries: PreviewEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; runWarning: string | null; onChange: (entries: PreviewEntry[]) => void; onCancel: () => void; onSave: () => void }) {
+function PreviewCard({ entries, projects, editing, usage, runWarning, error, saving, onChange, onRefine, onCancel, onSave }: { entries: PreviewEntry[]; projects: Project[]; editing: boolean; usage: AiUsage | null; runWarning: string | null; error: string; saving: boolean; onChange: (entries: PreviewEntry[]) => void; onRefine: () => void; onCancel: () => void; onSave: () => Promise<void> }) {
   const total = entries.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
   const update = (index: number, patch: Partial<InterpretedEntry>) => onChange(entries.map((entry, itemIndex) => itemIndex === index ? { ...entry, ...patch } : entry));
   const canSaveCorrection = entries.some((entry) => Boolean(entry.suggestedProjectId));
-  return <section className="mt-7 min-w-0 max-w-full overflow-hidden animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-sm sm:p-7">
+  return <section className="max-h-[calc(100vh-1.5rem)] min-w-0 max-w-full overflow-y-auto animate-rise rounded-[1.5rem] border border-[#b8d7c4] bg-white p-5 shadow-2xl sm:max-h-[calc(100vh-3rem)] sm:p-7">
     <div className="flex items-start justify-between gap-4">
       <div>
         <p className="flex items-center gap-2 text-sm font-medium text-[#176f4c]"><Brain size={16} /> Kontrollera och lär Tidskompassen</p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-[-.025em]">Stämmer det här?</h2>
+        <h2 id="preview-dialog-title" className="mt-1 text-2xl font-semibold tracking-[-.025em]">Stämmer det här?</h2>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66746d]">Ändra projekt, datum, tid eller beskrivning om något är fel. {canSaveCorrection ? "Om du ändrar AI:ns projektval sparas korrigeringen när du bekräftar." : "Posten sparas först när du bekräftar."}</p>
       </div>
       <div className="shrink-0 text-right"><span className="inline-block rounded-full bg-[#eaf4e8] px-3 py-1 text-sm font-semibold">{round(total)} h</span>{usage && <div className="mt-2"><p className="text-xs font-semibold text-[#176f4c]">AI-kostnad: {usage.estimatedCostUsd === null ? "pris saknas" : `≈ ${formatUsd(usage.estimatedCostUsd)}`}</p><p className="mt-0.5 text-[11px] text-[#7b8982]">{usage.calls} {usage.calls === 1 ? "anrop" : "anrop"} · {usage.inputTokens} in / {usage.outputTokens} ut · {usage.model}</p></div>}</div>
     </div>
     {runWarning && <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900"><p className="font-semibold">Run-varning</p><p className="mt-1">{runWarning}</p></div>}
+    {error && <div role="alert" className="mt-5 rounded-xl border border-red-300 bg-red-50 p-4 text-sm font-medium text-red-800">{error}</div>}
     <div className="mt-5 min-w-0 space-y-4">{entries.map((entry, index) => <div key={index} className="grid min-w-0 max-w-full gap-3 overflow-hidden rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_minmax(0,1fr)_90px_auto]">
-      <input aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
-      <select aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
-      <input aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm" />
-      <button onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700"><Trash2 size={16} /></button>
-      <input aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm sm:col-span-4" />
+      <input disabled={saving} aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60" />
+      <select disabled={saving} aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
+      <input disabled={saving} aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60" />
+      <button disabled={saving} onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700 disabled:opacity-50"><Trash2 size={16} /></button>
+      <input disabled={saving} aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60 sm:col-span-4" />
     </div>)}</div>
     <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
       <span className="text-xs text-[#66746d]">{editing ? "Din ändring ersätter den tidigare posten efter bekräftelse." : "Inget sparas utan din bekräftelse."}</span>
-      <div className="flex gap-3"><button onClick={onCancel} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#66746d]">Avbryt</button><button onClick={onSave} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white"><Check size={17} /> Ja, bekräfta</button></div>
+      <div className="flex flex-wrap justify-end gap-2"><button disabled={saving} onClick={onRefine} className="focus-ring rounded-xl border border-[#4a5e50] px-4 py-2.5 text-sm font-semibold text-[#65d39a] disabled:opacity-50">Fortsätt beskriva</button><button disabled={saving} onClick={onCancel} className="focus-ring rounded-xl px-4 py-2.5 text-sm font-semibold text-[#66746d] disabled:opacity-50">Avbryt</button><button disabled={saving} onClick={onSave} className="focus-ring flex min-w-36 items-center justify-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{saving ? <span className="size-4 animate-spin rounded-full border-2 border-white/35 border-t-white" /> : <Check size={17} />}{saving ? "Sparar…" : "Ja, bekräfta"}</button></div>
+    </div>
+  </section>;
+}
+
+function PreviewSkeleton() {
+  return <section role="status" aria-live="polite" aria-busy="true" className="max-h-[calc(100vh-1.5rem)] w-full overflow-hidden rounded-[1.5rem] border border-[#34443a] bg-[#18221d] p-5 shadow-2xl sm:max-h-[calc(100vh-3rem)] sm:p-7">
+    <span className="sr-only">AI tolkar din text och förbereder bekräftelsen…</span>
+    <div className="animate-pulse">
+      <div className="flex items-start justify-between gap-6"><div className="min-w-0 flex-1"><SkeletonLine className="h-4 w-52 max-w-[70%]" /><SkeletonLine className="mt-3 h-8 w-64 max-w-[85%]" /><SkeletonLine className="mt-4 h-3 w-full max-w-xl" /><SkeletonLine className="mt-2 h-3 w-4/5 max-w-lg" /></div><SkeletonLine className="h-8 w-16 shrink-0" /></div>
+      <div className="mt-6 space-y-4">{[0, 1].map((row) => <div key={row} className="rounded-xl bg-[#202d25] p-4"><div className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)_90px_40px]"><SkeletonLine className="h-10 w-full rounded-lg" /><SkeletonLine className="h-10 w-full rounded-lg" /><SkeletonLine className="h-10 w-full rounded-lg" /><SkeletonLine className="h-10 w-10 rounded-lg" /></div><SkeletonLine className="mt-3 h-10 w-full rounded-lg" /></div>)}</div>
+      <div className="mt-6 flex justify-end gap-3"><SkeletonLine className="h-10 w-28 rounded-xl" /><SkeletonLine className="h-10 w-36 rounded-xl" /></div>
     </div>
   </section>;
 }
