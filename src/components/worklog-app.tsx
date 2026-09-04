@@ -73,6 +73,25 @@ function groupDaysByWeek(days: DayGroup[]) {
   return [...grouped.values()];
 }
 
+function groupEntriesByDay(entries: WorkEntry[]) {
+  const grouped = new Map<string, WorkEntry[]>();
+  [...entries]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) || []), entry]));
+  return [...grouped.entries()] as DayGroup[];
+}
+
+function weekKeysInMonth(value: string) {
+  const [year, month] = value.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const keys = new Set<string>();
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    keys.add(isoWeek(date).key);
+  }
+  return keys;
+}
+
 function weeklyReportText(week: WeekGroup, projects: Project[]) {
   const weekDays = week.days.map(([date, entries]) => {
     const rows = entries.map((entry) => {
@@ -226,11 +245,11 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     const hours = monthEntries.filter((entry) => entry.projectId === project.id).reduce((sum, entry) => sum + entry.hours, 0);
     return { ...project, hours, share: totalHours ? (hours / totalHours) * 100 : 0 };
   }), [monthEntries, projects, totalHours]);
-  const days = useMemo(() => {
-    const grouped = new Map<string, WorkEntry[]>();
-    [...monthEntries].sort((a, b) => b.date.localeCompare(a.date)).forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) || []), entry]));
-    return [...grouped.entries()];
-  }, [monthEntries]);
+  const days = useMemo(() => groupEntriesByDay(monthEntries), [monthEntries]);
+  const historyDays = useMemo(() => {
+    const visibleWeekKeys = weekKeysInMonth(selectedMonth);
+    return groupEntriesByDay(entries.filter((entry) => visibleWeekKeys.has(isoWeek(entry.date).key)));
+  }, [entries, selectedMonth]);
   const today = todayIso();
   const todayHours = entries.filter((entry) => entry.date === today).reduce((sum, entry) => sum + entry.hours, 0);
   const incompleteWeekdays = useMemo(() => {
@@ -589,7 +608,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
             </section>
           </>}
 
-          {tab === "history" && <History days={days} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
+          {tab === "history" && <History days={historyDays} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
           {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasData={hasData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => { if (window.confirm("Radera alla projektkorrigeringar från Turso?")) { setLearningExamples([]); setNotice("Alla projektkorrigeringar är raderade från Turso."); } }} onExportLearning={exportLearning} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
           </>}
         </div>
@@ -727,7 +746,7 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
   const visibleHours = matrixProjects.reduce((total, project) => total + weekdays.reduce((sum, date) => sum + hoursFor(project.id, date), 0), 0);
 
   return <section className="animate-rise">
-    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Välj vecka och projekt. Tabellen följer samma ordning som du rapporterar i Hypergene.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
+    <div className="flex items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Vecka för vecka</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Historik</h1><p className="mt-2 text-sm text-[#66746d]">Välj vecka och projekt. Hela veckan visas även när den går över ett månadsskifte.</p></div><button onClick={onAdd} className="focus-ring flex shrink-0 items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Ny post</button></div>
     {weeks.length === 0 ? <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-8"><EmptyState /></div> : <>
       <section className="mt-6 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-4 shadow-sm sm:p-6">
         <div className="grid gap-3 sm:grid-cols-2">
