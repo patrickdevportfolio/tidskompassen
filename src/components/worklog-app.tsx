@@ -122,16 +122,18 @@ function shortDayLabel(value: string) {
   return label.charAt(0).toLocaleUpperCase("sv-SE") + label.slice(1);
 }
 
-function hypergeneRowValues(week: WeekGroup, projectId: string) {
+function hypergeneRowValues(week: WeekGroup, projectId: string, selectedMonth: string) {
   const weekdays = weekdaysForWeek(week);
   const entries = week.days.flatMap(([, dayEntries]) => dayEntries);
-  return weekdays.map((date) => hypergeneHours(entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0)));
+  return weekdays.map((date) => date.startsWith(selectedMonth)
+    ? hypergeneHours(entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0))
+    : "0");
 }
 
 const hypergeneHours = (hours: number) => String(round(hours)).replace(".", ",");
 
-async function copyHypergeneWeek(week: WeekGroup, projectId: string) {
-  const values = hypergeneRowValues(week, projectId);
+async function copyHypergeneWeek(week: WeekGroup, projectId: string, selectedMonth: string) {
+  const values = hypergeneRowValues(week, projectId, selectedMonth);
   const plainText = values.join("\t");
 
   if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
@@ -608,7 +610,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
             </section>
           </>}
 
-          {tab === "history" && <History days={historyDays} projects={projects} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
+          {tab === "history" && <History days={historyDays} projects={projects} selectedMonth={selectedMonth} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
           {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasData={hasData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => { if (window.confirm("Radera alla projektkorrigeringar från Turso?")) { setLearningExamples([]); setNotice("Alla projektkorrigeringar är raderade från Turso."); } }} onExportLearning={exportLearning} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
           </>}
         </div>
@@ -724,7 +726,7 @@ function DashboardSkeleton() {
 
 function EmptyState() { return <div className="mt-7 rounded-xl bg-[#f7f9f5] p-5 text-center"><Clock3 className="mx-auto text-[#91a098]" size={22} /><p className="mt-2 text-sm font-medium">Inga timmar loggade ännu</p><p className="mt-1 text-xs text-[#66746d]">Beskriv din arbetsdag ovan för att börja.</p></div>; }
 
-function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]; projects: Project[]; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
+function History({ days, projects, selectedMonth, onEdit, onDelete, onAdd }: { days: DayGroup[]; projects: Project[]; selectedMonth: string; onEdit: (entry: WorkEntry) => void; onDelete: (id: string) => void; onAdd: () => void }) {
   const weeks = groupDaysByWeek(days);
   const [selectedWeekKey, setSelectedWeekKey] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("all");
@@ -766,13 +768,13 @@ function History({ days, projects, onEdit, onDelete, onAdd }: { days: DayGroup[]
                   return <td key={date} className="px-1 py-1 text-center tabular-nums"><button onClick={async () => { await navigator.clipboard.writeText(hypergeneHours(hours)); setCopiedCellKey(cellKey); window.setTimeout(() => setCopiedCellKey((current) => current === cellKey ? null : current), 1500); }} aria-label={`Kopiera ${hypergeneHours(hours)} timmar för ${shortDayLabel(date)}`} title="Kopiera endast denna dags värde" className={`focus-ring inline-flex min-w-12 items-center justify-center gap-1 rounded-lg px-3 py-2 font-semibold transition hover:bg-[#304037] ${hours ? "text-[#edf4ee]" : "text-[#66746d]"}`}>{copiedCellKey === cellKey && <Check size={13} className="text-[#65d39a]" />}{hypergeneHours(hours)}</button></td>;
                 })}
                 <td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td>
-                <td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; await copyHypergeneWeek(activeWeek, project.id); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-32 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Veckan kopierad" : "Kopiera veckan"}</button></td>
+                <td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; await copyHypergeneWeek(activeWeek, project.id, selectedMonth); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-32 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Veckan kopierad" : "Kopiera veckan"}</button></td>
               </tr>;
             })}</tbody>
             <tfoot className="border-t border-[#4a5e50] bg-[#142019]"><tr><th className="px-4 py-3 text-left font-semibold">Totalt</th>{weekdays.map((date) => <td key={date} className="px-3 py-3 text-center font-semibold tabular-nums">{round(matrixProjects.reduce((sum, project) => sum + hoursFor(project.id, date), 0))} h</td>)}<td className="px-4 py-3 text-right font-bold tabular-nums text-[#65d39a]">{round(visibleHours)} h</td><td /></tr></tfoot>
           </table>
         </div>
-        <div className="mt-3 space-y-1 text-xs leading-5 text-[#aab8ae]"><p><strong className="text-[#c4d0c7]">Hela veckan:</strong> knappen kopierar måndag–fredag som fem separata celler, både som tabell och tabbseparerad text. Enkelklicka på måndagscellen i Hypergene och klistra in en gång.</p><p><strong className="text-[#c4d0c7]">Viktigt:</strong> dubbelklick öppnar cellens textläge och kan lägga alla värden i samma cell. Om Hypergene inte accepterar en hel rad kan du fortfarande klicka på ett enskilt timvärde ovan och klistra in en dag i taget.</p></div>
+        <div className="mt-3 space-y-1 text-xs leading-5 text-[#aab8ae]"><p><strong className="text-[#c4d0c7]">Hela veckan:</strong> knappen kopierar måndag–fredag som fem separata celler. Dagar utanför den valda månaden kopieras som 0.</p><p><strong className="text-[#c4d0c7]">Viktigt:</strong> enkelklicka på måndagscellen i Hypergene och klistra in en gång. Dubbelklick öppnar cellens textläge och kan lägga alla värden i samma cell.</p></div>
       </section>
 
       <section className="mt-6"><div className="mb-3 flex items-center justify-between px-1"><div><p className="text-sm font-medium text-[#176f4c]">Underlag</p><h2 className="mt-0.5 text-xl font-semibold">Detaljer för {activeWeek?.label.toLocaleLowerCase("sv-SE")}</h2></div><strong className="text-sm">{round(visibleHours)} h</strong></div>
