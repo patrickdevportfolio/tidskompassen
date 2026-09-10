@@ -25,6 +25,8 @@ const monthLabel = (value: string) => {
 };
 const dayLabel = (value: string) => new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${value}T12:00:00`));
 const round = (value: number) => Math.round(value * 10) / 10;
+const roundToHalfHour = (value: number) => Math.max(0.5, Math.round(value * 2) / 2);
+const isHalfHourIncrement = (value: number) => Number.isFinite(value) && Math.abs(value * 2 - Math.round(value * 2)) < 0.001;
 const formatUsd = (value: number) => `$${value.toFixed(value < 0.01 ? 6 : 4)}`;
 const uid = () => crypto.randomUUID();
 const normalizedWords = (text: string) => new Set(text.toLocaleLowerCase("sv-SE").split(/[^a-zåäö0-9]+/).filter((word) => word.length > 2));
@@ -367,6 +369,9 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     if (!preview || preview.length === 0 || preview.some((entry) => !entry.description.trim() || entry.hours <= 0)) {
       setPreviewError("Fyll i beskrivning och ett positivt antal timmar."); return;
     }
+    if (preview.some((entry) => !isHalfHourIncrement(entry.hours))) {
+      setPreviewError("Tiden måste anges i halvtimmar, till exempel 0,5, 1, 1,5 eller 2 timmar."); return;
+    }
     const dailyTotals = new Map<string, number>();
     entries.filter((entry) => entry.id !== editingId).forEach((entry) => dailyTotals.set(entry.date, (dailyTotals.get(entry.date) || 0) + entry.hours));
     preview.forEach((entry) => dailyTotals.set(entry.date, (dailyTotals.get(entry.date) || 0) + entry.hours));
@@ -670,7 +675,7 @@ function PreviewCard({ entries, projects, editing, usage, runWarning, error, sav
     <div className="mt-5 min-w-0 space-y-4">{entries.map((entry, index) => <div key={index} className="grid min-w-0 max-w-full gap-3 overflow-hidden rounded-xl bg-[#f7f9f5] p-4 sm:grid-cols-[150px_minmax(0,1fr)_90px_auto]">
       <input disabled={saving} aria-label="Datum" type="date" value={entry.date} onChange={(event) => update(index, { date: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60" />
       <select disabled={saving} aria-label="Projekt" value={entry.projectId} onChange={(event) => update(index, { projectId: event.target.value })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60">{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
-      <input disabled={saving} aria-label="Timmar" type="number" min="0.1" max="24" step="0.25" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60" />
+      <input disabled={saving} aria-label="Timmar" type="number" min="0.5" max="24" step="0.5" value={entry.hours} onChange={(event) => update(index, { hours: Number(event.target.value) })} onBlur={() => { if (Number.isFinite(entry.hours) && entry.hours > 0) update(index, { hours: roundToHalfHour(entry.hours) }); }} className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60" />
       <button disabled={saving} onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))} aria-label="Ta bort rad" className="focus-ring grid size-10 place-items-center rounded-lg text-[#66746d] hover:bg-red-50 hover:text-red-700 disabled:opacity-50"><Trash2 size={16} /></button>
       <input disabled={saving} aria-label="Beskrivning" value={entry.description} onChange={(event) => update(index, { description: event.target.value })} placeholder="Vad gjorde du?" className="focus-ring h-10 min-w-0 w-full rounded-lg border border-[#d7e0d7] bg-white px-3 text-sm disabled:opacity-60 sm:col-span-4" />
     </div>)}</div>
