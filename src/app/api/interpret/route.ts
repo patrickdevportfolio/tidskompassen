@@ -15,8 +15,8 @@ const requestSchema = z.object({
   })).min(1).max(50),
 });
 const resultSchema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   entries: z.array(z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     projectId: z.string().trim().min(1).max(100),
     hours: z.number().positive().max(24),
     description: z.string().trim().min(1).max(500),
@@ -38,6 +38,11 @@ function normalizeToHalfHours(entries: z.infer<typeof resultSchema>["entries"]) 
   }
 
   return entries.map((entry, index) => ({ ...entry, hours: units[index] / 2 }));
+}
+
+function normalizeEachDay(entries: z.infer<typeof resultSchema>["entries"]) {
+  const dates = [...new Set(entries.map((entry) => entry.date))];
+  return dates.flatMap((date) => normalizeToHalfHours(entries.filter((entry) => entry.date === date)));
 }
 
 function estimatedCost(model: string, inputTokens: number, cachedInputTokens: number, outputTokens: number) {
@@ -73,6 +78,9 @@ Tidsregler:
 - Alla enskilda tidsposter måste vara i steg om exakt 0,5 timmar: 0,5, 1, 1,5, 2 och så vidare. Returnera aldrig 0,25, 0,75 eller andra kvartar.
 - "hela dagen", "heldag" och "en hel arbetsdag" betyder alltid totalt 7,5 timmar, om användaren inte uttryckligen anger en annan tid.
 - Om en heldag innehåller flera aktiviteter utan separata tider ska de fördelas rimligt i halvtimmar och tillsammans bli exakt 7,5 timmar. Om användaren exempelvis säger "halva dagen" och "resten av dagen" ska fördelningen bli 4 och 3,5 timmar (eller tvärtom), aldrig 3,75 och 3,75.
+- Varje tidspost har sitt eget datum. Identifiera samtliga datum som användaren nämner och skapa poster för varje datum; slå aldrig ihop flera dagar till det första datumet.
+- Om användaren exempelvis säger "15 och 16 oktober jobbade jag med New Markets" ska svaret innehålla en post den 15 oktober och en post den 16 oktober.
+- När användaren anger en arbetsdag men ingen tid ska du föreslå totalt 7,5 timmar för den dagen. För flera namngivna arbetsdagar gäller 7,5 timmar per dag. Om flera aktiviteter nämns samma dag utan tider, fördela dagens 7,5 timmar rimligt i halvtimmar.
 
 Meddelanden märkta som Meddelande 2, 3 och så vidare är tillägg eller rättelser till samma pågående underlag. Tolka hela konversationen som en gemensam arbetsrapport. Behåll sakliga, korta beskrivningar. Använd angivna tider. Om flera aktiviteter och tider anges, skapa flera poster. Tolka relativa datum med dagens datum som referens: ${body.today}.`,
       input: body.text,
@@ -85,7 +93,7 @@ Meddelanden märkta som Meddelande 2, 3 och så vidare är tillägg eller rätte
     const outputTokens = response.usage?.output_tokens || 0;
     return Response.json({
       ...response.output_parsed,
-      entries: normalizeToHalfHours(response.output_parsed.entries).map((entry) => ({ ...entry, projectId: projectIds.has(entry.projectId) ? entry.projectId : fallbackProjectId })),
+      entries: normalizeEachDay(response.output_parsed.entries).map((entry) => ({ ...entry, projectId: projectIds.has(entry.projectId) ? entry.projectId : fallbackProjectId })),
       usage: {
         model: response.model,
         inputTokens,

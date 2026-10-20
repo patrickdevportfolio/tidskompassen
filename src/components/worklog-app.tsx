@@ -331,9 +331,9 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Tolkningen misslyckades.");
-      setPreview(data.entries.map((entry: Omit<InterpretedEntry, "date">) => {
+      setPreview(data.entries.map((entry: InterpretedEntry) => {
         const projectId = learnedProject(entry.description, learningExamples) || entry.projectId;
-        return { ...entry, projectId, suggestedProjectId: projectId, date: data.date };
+        return { ...entry, projectId, suggestedProjectId: projectId };
       }));
       if (data.usage) setAiUsage((current) => ({
         model: data.usage.model,
