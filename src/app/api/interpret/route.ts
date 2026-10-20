@@ -1,22 +1,27 @@
 import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
-import { defaultProjects } from "@/lib/types";
 
 export const runtime = "nodejs";
 
-const projectIds = defaultProjects.map((project) => project.id) as [string, ...string[]];
-const requestSchema = z.object({ text: z.string().trim().min(1).max(8_000), today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+const requestSchema = z.object({
+  text: z.string().trim().min(1).max(8_000),
+  today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  projects: z.array(z.object({
+    id: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().min(1).max(2_000),
+    countsAsRun: z.boolean(),
+  })).min(1).max(50),
+});
 const resultSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   entries: z.array(z.object({
-    projectId: z.enum(projectIds),
+    projectId: z.string().trim().min(1).max(100),
     hours: z.number().positive().max(24),
     description: z.string().trim().min(1).max(500),
   })).min(1).max(20),
 });
-const projectRules = defaultProjects.map((project) => `- ${project.id} (${project.name}): ${project.description}`).join("\n");
-
 function normalizeToHalfHours(entries: z.infer<typeof resultSchema>["entries"]) {
   const targetUnits = Math.max(entries.length, Math.round(entries.reduce((sum, entry) => sum + entry.hours, 0) * 2));
   const units = entries.map((entry) => Math.max(1, Math.min(48, Math.floor(entry.hours * 2))));
@@ -47,22 +52,22 @@ export async function POST(request: Request) {
 
   try {
     const body = requestSchema.parse(await request.json());
+    const projectIds = new Set(body.projects.map((project) => project.id));
+    const fallbackProjectId = body.projects.find((project) => project.countsAsRun)?.id || body.projects[0].id;
+    const projectRules = body.projects.map((project) => `- ${project.id} (${project.name})${project.countsAsRun ? " [Run]" : ""}: ${project.description}`).join("\n");
     const client = new OpenAI({ apiKey });
     const response = await client.responses.parse({
       model: process.env.AI_MODEL || "gpt-4o-mini",
       store: false,
-      instructions: `Du tolkar en svensk arbetsbeskrivning till tidsposter. Dela upp tiden mellan projekten utifrån det användaren faktiskt beskriver. Försök aldrig justera utfallet för att nå 20/80-målet; målet används endast för uppföljning.
+      instructions: `Du tolkar en svensk arbetsbeskrivning till tidsposter. Dela upp tiden mellan projekten utifrån det användaren faktiskt beskriver. Försök aldrig justera utfallet för att nå en Run-riktlinje; riktlinjen används endast för uppföljning. Välj alltid exakt ett projectId från listan nedan och hitta aldrig på egna projekt-id:n.
 
-Fasta projektregler:
+Aktuella projekt och regler från användarens inställningar:
 ${projectRules}
 
 Prioritering vid överlapp:
-1. Uttryckligt AML-arbete klassas som AML.
-2. Allt som rör Finland, finska marknaden eller FTN klassas som New Markets › Strong Identification.
-3. Komponenter i kod, designsystem och Storybook-stories klassas som Designsystem.
-4. Pushnotiser, push notifications eller notiser i hästappen eller någon annan appdel klassas som Push notiser.
-5. Releasearbete, releaseproblem, releasekonflikter och releasefrågor klassas som App Core Run › Release.
-6. Buggar som inte tydligt hör till ett namngivet projekt klassas som Run › Lifecycle management. All tid kring en sådan bugg ska klassas där, även felsökning, utveckling, support och möten om buggen. Övrigt arbete som inte passar i ett namngivet projekt klassas också där.
+1. Följ projektbeskrivningarna ovan framför generella antaganden.
+2. Om flera projekt verkar möjliga, välj det vars beskrivning mest specifikt matchar arbetet.
+3. Välj ett Run-projekt bara när arbetet faktiskt passar dess beskrivning; justera aldrig klassificeringen för att påverka procenten.
 
 Tidsregler:
 - Alla enskilda tidsposter måste vara i steg om exakt 0,5 timmar: 0,5, 1, 1,5, 2 och så vidare. Returnera aldrig 0,25, 0,75 eller andra kvartar.
@@ -80,7 +85,7 @@ Meddelanden märkta som Meddelande 2, 3 och så vidare är tillägg eller rätte
     const outputTokens = response.usage?.output_tokens || 0;
     return Response.json({
       ...response.output_parsed,
-      entries: normalizeToHalfHours(response.output_parsed.entries),
+      entries: normalizeToHalfHours(response.output_parsed.entries).map((entry) => ({ ...entry, projectId: projectIds.has(entry.projectId) ? entry.projectId : fallbackProjectId })),
       usage: {
         model: response.model,
         inputTokens,

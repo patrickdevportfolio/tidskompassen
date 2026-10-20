@@ -4,7 +4,7 @@ import { COOKIE_NAME, isAuthorizedSession, isDevelopmentAuthBypassed } from "@/l
 
 export const runtime = "nodejs";
 
-const STATE_KEYS = ["entries", "projects", "learningExamples", "learningModeVersion", "monthlyTexts"] as const;
+const STATE_KEYS = ["entries", "projects", "learningExamples", "learningModeVersion", "monthlyTexts", "settings"] as const;
 const DEVELOPMENT_PREFIX = "dev:";
 
 function storageScope() {

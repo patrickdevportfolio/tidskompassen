@@ -7,15 +7,15 @@ import {
 } from "lucide-react";
 import { defaultProjects, type InterpretedEntry, type LearningExample, type MonthlyTexts, type Project, type WorkEntry } from "@/lib/types";
 
-const RUN_LIMIT = 19;
-const OTHER_PROJECTS_TARGET = 81;
+const DEFAULT_RUN_LIMIT = 19;
 const HOURS_PER_WEEKDAY = 7.5;
 type Tab = "overview" | "history" | "projects";
 type DayGroup = [string, WorkEntry[]];
 type WeekGroup = { key: string; label: string; days: DayGroup[]; hours: number };
 type AiUsage = { model: string; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null };
 type PreviewEntry = InterpretedEntry & { suggestedProjectId?: string };
-type AppStatePayload = { entries: WorkEntry[]; projects: Project[]; learningExamples: LearningExample[]; learningModeVersion: 2; monthlyTexts: MonthlyTexts };
+type AppSettings = { runLimit: number };
+type AppStatePayload = { entries: WorkEntry[]; projects: Project[]; learningExamples: LearningExample[]; learningModeVersion: 2; monthlyTexts: MonthlyTexts; settings: AppSettings };
 
 const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 const monthKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -192,6 +192,7 @@ type SpeechRecognitionLike = {
 export function WorklogApp({ developmentMode = false }: { developmentMode?: boolean }) {
   const [entries, setEntries] = useState<WorkEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>(defaultProjects);
+  const [runLimit, setRunLimit] = useState(DEFAULT_RUN_LIMIT);
   const [learningExamples, setLearningExamples] = useState<LearningExample[]>([]);
   const [monthlyTexts, setMonthlyTexts] = useState<MonthlyTexts>({});
   const [loaded] = useState(true);
@@ -219,11 +220,12 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   useEffect(() => {
     if (!loaded) return;
     let cancelled = false;
-    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[]; learningModeVersion?: number; monthlyTexts?: MonthlyTexts } | null) => {
+    fetch("/api/data").then((response) => response.ok ? response.json() : null).then((data: { entries?: WorkEntry[]; projects?: Project[]; learningExamples?: LearningExample[]; learningModeVersion?: number; monthlyTexts?: MonthlyTexts; settings?: Partial<AppSettings> } | null) => {
       if (cancelled) return;
       if (data) {
         setEntries(data.entries || []);
         setProjects(data.projects || defaultProjects);
+        setRunLimit(typeof data.settings?.runLimit === "number" ? Math.min(100, Math.max(0, data.settings.runLimit)) : DEFAULT_RUN_LIMIT);
         setLearningExamples(data.learningModeVersion === 2 && data.learningExamples ? data.learningExamples : []);
         setMonthlyTexts(data.monthlyTexts || {});
       }
@@ -238,11 +240,11 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   useEffect(() => {
     if (!remoteReady) return;
     const timer = window.setTimeout(() => {
-      persistAppState({ entries, projects, learningExamples, learningModeVersion: 2, monthlyTexts })
+      persistAppState({ entries, projects, learningExamples, learningModeVersion: 2, monthlyTexts, settings: { runLimit } })
         .catch((error) => setNotice(error instanceof Error ? error.message : "Databassparningen misslyckades."));
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [entries, projects, learningExamples, monthlyTexts, remoteReady]);
+  }, [entries, projects, learningExamples, monthlyTexts, runLimit, remoteReady]);
   const monthEntries = useMemo(() => entries.filter((entry) => entry.date.startsWith(selectedMonth)), [entries, selectedMonth]);
   const totalHours = useMemo(() => monthEntries.reduce((sum, entry) => sum + entry.hours, 0), [monthEntries]);
   const stats = useMemo(() => projects.map((project) => {
@@ -285,26 +287,28 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   const monthWeekdays = weekdaysInMonth(selectedMonth);
   const plannedMonthHours = monthWeekdays * HOURS_PER_WEEKDAY;
   const remainingMonthHours = Math.max(0, plannedMonthHours - totalHours);
-  const runBudgetHours = plannedMonthHours * (RUN_LIMIT / 100);
+  const runBudgetHours = plannedMonthHours * (runLimit / 100);
   const remainingRunHours = runBudgetHours - runHours;
   const runShareOfMonth = plannedMonthHours ? (runHours / plannedMonthHours) * 100 : 0;
   const runOverLimit = remainingRunHours < 0;
   const runAdvice = runOverLimit
-    ? `Run är redan över ${RUN_LIMIT} %. Välj ett annat projekt där det passar innan du bekräftar mer tid.`
-    : runShareOfMonth >= 15
+    ? `Run är över din riktlinje på ${runLimit} %. Du kan fortfarande rapportera tiden, men kontrollera gärna om rätt projekt är valt.`
+    : runShareOfMonth >= Math.max(0, runLimit - 4)
       ? "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället?"
       : null;
-  const currentRunHoursWithoutEditing = entries.filter((entry) => entry.id !== editingId && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
+  const previewMonth = preview?.[0]?.date.slice(0, 7) || selectedMonth;
+  const previewMonthHours = weekdaysInMonth(previewMonth) * HOURS_PER_WEEKDAY;
+  const currentRunHoursWithoutEditing = entries.filter((entry) => entry.id !== editingId && entry.date.startsWith(previewMonth) && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
   const previewRunHours = preview?.filter((entry) => runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + Number(entry.hours || 0), 0) || 0;
   const projectedRunHours = currentRunHoursWithoutEditing + previewRunHours;
-  const projectedRunShare = plannedMonthHours ? (projectedRunHours / plannedMonthHours) * 100 : 0;
-  const previewRunWarning = preview && projectedRunShare >= 15
-    ? projectedRunShare >= RUN_LIMIT
-      ? `Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället? Bekräftelsen stoppas om Run går över ${RUN_LIMIT} %.`
+  const projectedRunShare = previewMonthHours ? (projectedRunHours / previewMonthHours) * 100 : 0;
+  const previewRunWarning = preview && previewRunHours > 0 && projectedRunShare >= Math.max(0, runLimit - 4)
+    ? projectedRunShare >= runLimit
+      ? `Run blir cirka ${round(projectedRunShare)} %, över din riktlinje på ${runLimit} %. Kontrollera projektet – du kan fortfarande bekräfta och spara.`
       : "Du har loggat mycket i Core Run nu och det kan bli för mycket. Kan du kanske logga i något annat istället?"
     : null;
   const currentMonthlyText = monthlyTexts[selectedMonth] || {};
-  const hasData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects), [entries.length, learningExamples.length, monthlyTexts, projects]);
+  const hasData = useMemo(() => entries.length > 0 || learningExamples.length > 0 || Object.keys(monthlyTexts).length > 0 || JSON.stringify(projects) !== JSON.stringify(defaultProjects) || runLimit !== DEFAULT_RUN_LIMIT, [entries.length, learningExamples.length, monthlyTexts, projects, runLimit]);
   const hasSelectedMonthData = monthEntries.length > 0 || Boolean(monthlyTexts[selectedMonth]);
 
   function shiftMonth(delta: number) {
@@ -323,7 +327,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     try {
       const response = await fetch("/api/interpret", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: conversation.map((message, index) => `Meddelande ${index + 1}: ${message}`).join("\n\n"), today: todayIso() }),
+        body: JSON.stringify({ text: conversation.map((message, index) => `Meddelande ${index + 1}: ${message}`).join("\n\n"), today: todayIso(), projects: projects.map(({ id, name, description, countsAsRun }) => ({ id, name, description, countsAsRun: Boolean(countsAsRun) })) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Tolkningen misslyckades.");
@@ -381,15 +385,6 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
       setPreviewError(`${dayLabel(overfullDay[0])} blir ${round(overfullDay[1])} timmar. En arbetsdag får högst vara ${HOURS_PER_WEEKDAY} timmar.`); return;
     }
 
-    for (const affectedMonth of new Set(preview.map((entry) => entry.date.slice(0, 7)))) {
-      const existingRunHours = entries.filter((entry) => entry.id !== editingId && entry.date.startsWith(affectedMonth) && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + entry.hours, 0);
-      const addedRunHours = preview.filter((entry) => entry.date.startsWith(affectedMonth) && runProjectIds.has(entry.projectId)).reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
-      const affectedMonthBudget = weekdaysInMonth(affectedMonth) * HOURS_PER_WEEKDAY * (RUN_LIMIT / 100);
-      if (existingRunHours + addedRunHours > affectedMonthBudget + 0.001) {
-        setPreviewError(`Det här skulle ta Core Run över ${RUN_LIMIT} % i ${monthLabel(affectedMonth)}. Välj ett annat projekt innan du bekräftar.`); return;
-      }
-    }
-
     const confirmedEntries = preview.map((entry) => ({ date: entry.date, projectId: entry.projectId, hours: entry.hours, description: entry.description }));
     const corrections = preview.filter((entry) => entry.suggestedProjectId && entry.suggestedProjectId !== entry.projectId);
     const nextEntries = editingId && preview.length === 1
@@ -417,7 +412,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
 
     setPreviewSaving(true); setPreviewError("");
     try {
-      await persistAppState({ entries: nextEntries, projects, learningExamples: nextLearningExamples, learningModeVersion: 2, monthlyTexts });
+      await persistAppState({ entries: nextEntries, projects, learningExamples: nextLearningExamples, learningModeVersion: 2, monthlyTexts, settings: { runLimit } });
       setEntries(nextEntries);
       setLearningExamples(nextLearningExamples);
       setSelectedMonth(preview[0].date.slice(0, 7)); setPreview(null); setPreviewModalOpen(false); setEditingId(null); setInput(""); setPromptHistory([]); setAiUsage(null);
@@ -491,6 +486,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     fetch("/api/data", { method: "DELETE" }).catch(() => undefined);
     setEntries([]);
     setProjects(defaultProjects);
+    setRunLimit(DEFAULT_RUN_LIMIT);
     setLearningExamples([]);
     setMonthlyTexts({});
     setPreview(null);
@@ -528,7 +524,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     setBusy(true); setNotice("");
     try {
       const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-        kind, month: monthLabel(selectedMonth), runShareOfMonth, runOverLimit, runLimit: RUN_LIMIT, entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
+        kind, month: monthLabel(selectedMonth), runShareOfMonth, runOverLimit, runLimit, entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
       }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
@@ -602,7 +598,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
               <div className={`rounded-[1.5rem] border p-6 shadow-sm ${runOverLimit ? "border-red-200 bg-red-50" : "border-[#dfe7dc] bg-white"}`}>
                 <div className="flex items-start justify-between gap-3"><div><p className="text-sm text-[#66746d]">App Core – Run av hela månaden</p><h2 className="mt-1 text-3xl font-semibold">{round(runShareOfMonth)} %</h2><p className="mt-1 text-xs text-[#66746d]">{round(runHours)} av maximalt {round(runBudgetHours)} h</p></div><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${runOverLimit ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-800"}`}>{runOverLimit ? "Över budget" : "Inom budget"}</span></div>
                 <div className="mt-5 h-2 overflow-hidden rounded-full bg-black/5"><div className={`h-full rounded-full ${runOverLimit ? "bg-red-600" : "bg-[#176f4c]"}`} style={{ width: `${Math.min(100, runBudgetHours ? (runHours / runBudgetHours) * 100 : 0)}%` }} /></div>
-                <div className="mt-3 rounded-xl bg-black/[.035] p-3 text-sm"><strong className={runOverLimit ? "text-red-700" : "text-[#176f4c]"}>{runOverLimit ? `${round(Math.abs(remainingRunHours))} h över Run-budgeten` : `${round(remainingRunHours)} h Run kvar`}</strong><p className="mt-1 text-xs leading-5 text-[#66746d]">Totalt återstår {round(remainingMonthHours)} h att logga i månaden. Run får vara högst {RUN_LIMIT} % av {round(plannedMonthHours)} h.</p></div>
+                <div className="mt-3 rounded-xl bg-black/[.035] p-3 text-sm"><strong className={runOverLimit ? "text-red-700" : "text-[#176f4c]"}>{runOverLimit ? `${round(Math.abs(remainingRunHours))} h över Run-riktlinjen` : `${round(remainingRunHours)} h Run kvar till riktlinjen`}</strong><p className="mt-1 text-xs leading-5 text-[#66746d]">Totalt återstår {round(remainingMonthHours)} h att logga i månaden. Run-riktlinjen är {runLimit} % av {round(plannedMonthHours)} h och blockerar aldrig rapportering.</p></div>
                 {runAdvice && <div className={`mt-4 rounded-xl p-4 text-sm leading-6 ${runOverLimit ? "bg-red-100 text-red-800" : "bg-amber-50 text-amber-900"}`}><p className="font-semibold">Run-varning</p><p className="mt-1">{runAdvice}</p></div>}
                 <button onClick={() => generate("run-explanation")} disabled={busy || !runHours} className="focus-ring mt-5 flex items-center gap-2 text-sm font-semibold text-[#176f4c] disabled:opacity-40"><Sparkles size={16} /> Generera förklaring</button>
                 {currentMonthlyText.runExplanation && <div className="mt-4 rounded-xl bg-white/70 p-4 text-sm leading-6"><p className="whitespace-pre-line">{currentMonthlyText.runExplanation}</p><button onClick={() => navigator.clipboard.writeText(currentMonthlyText.runExplanation || "")} className="focus-ring mt-3 flex items-center gap-2 font-semibold text-[#176f4c]"><Copy size={14} /> Kopiera</button></div>}
@@ -616,7 +612,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
           </>}
 
           {tab === "history" && <History days={historyDays} projects={projects} selectedMonth={selectedMonth} onEdit={editEntry} onDelete={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))} onAdd={manualEntry} />}
-          {tab === "projects" && <Projects projects={projects} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasData={hasData} resetArmed={resetArmed} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => { if (window.confirm("Radera alla projektkorrigeringar från Turso?")) { setLearningExamples([]); setNotice("Alla projektkorrigeringar är raderade från Turso."); } }} onExportLearning={exportLearning} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
+          {tab === "projects" && <Projects projects={projects} runLimit={runLimit} learningExamples={learningExamples} selectedMonth={selectedMonth} hasSelectedMonthData={hasSelectedMonthData} monthDeleteArmed={monthDeleteArmed} hasData={hasData} resetArmed={resetArmed} onProjectsChange={setProjects} onRunLimitChange={setRunLimit} onDeleteLearning={(id) => setLearningExamples((current) => current.filter((item) => item.id !== id))} onClearLearning={() => { if (window.confirm("Radera alla projektkorrigeringar från Turso?")) { setLearningExamples([]); setNotice("Alla projektkorrigeringar är raderade från Turso."); } }} onExportLearning={exportLearning} onArmMonthDelete={() => setMonthDeleteArmed(true)} onCancelMonthDelete={() => setMonthDeleteArmed(false)} onConfirmMonthDelete={deleteSelectedMonth} onArmReset={() => setResetArmed(true)} onCancelReset={() => setResetArmed(false)} onConfirmReset={clearAndRestart} />}
           </>}
         </div>
       </main>
@@ -789,14 +785,33 @@ function History({ days, projects, selectedMonth, onEdit, onDelete, onAdd }: { d
   </section>;
 }
 
-function Projects({ projects, learningExamples, selectedMonth, hasSelectedMonthData, monthDeleteArmed, hasData, resetArmed, onDeleteLearning, onClearLearning, onExportLearning, onArmMonthDelete, onCancelMonthDelete, onConfirmMonthDelete, onArmReset, onCancelReset, onConfirmReset }: {
-  projects: Project[]; learningExamples: LearningExample[]; selectedMonth: string; hasSelectedMonthData: boolean; monthDeleteArmed: boolean; hasData: boolean; resetArmed: boolean;
+function Projects({ projects, runLimit, learningExamples, selectedMonth, hasSelectedMonthData, monthDeleteArmed, hasData, resetArmed, onProjectsChange, onRunLimitChange, onDeleteLearning, onClearLearning, onExportLearning, onArmMonthDelete, onCancelMonthDelete, onConfirmMonthDelete, onArmReset, onCancelReset, onConfirmReset }: {
+  projects: Project[]; runLimit: number; learningExamples: LearningExample[]; selectedMonth: string; hasSelectedMonthData: boolean; monthDeleteArmed: boolean; hasData: boolean; resetArmed: boolean;
+  onProjectsChange: (projects: Project[]) => void; onRunLimitChange: (limit: number) => void;
   onDeleteLearning: (id: string) => void; onClearLearning: () => void; onExportLearning: () => void;
   onArmMonthDelete: () => void; onCancelMonthDelete: () => void; onConfirmMonthDelete: () => void; onArmReset: () => void; onCancelReset: () => void; onConfirmReset: () => void;
 }) {
+  const [draft, setDraft] = useState<Project | null>(null);
+  const [projectError, setProjectError] = useState("");
+  const saveProject = () => {
+    if (!draft?.name.trim() || !draft.description.trim()) {
+      setProjectError("Fyll i både projektnamn och en beskrivning som AI:n kan använda.");
+      return;
+    }
+    const normalized = { ...draft, name: draft.name.trim(), description: draft.description.trim() };
+    onProjectsChange(projects.some((project) => project.id === normalized.id)
+      ? projects.map((project) => project.id === normalized.id ? normalized : project)
+      : [...projects, normalized]);
+    setDraft(null);
+    setProjectError("");
+  };
   return <section className="animate-rise">
-    <div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och korrigeringar</h1><p className="mt-2 max-w-2xl text-[#66746d]">Projektbeskrivningarna ger AI:n grundreglerna. Bara när du ändrar AI:ns föreslagna projekt sparas ett korrigerande exempel i Turso.</p></div>
-    <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center gap-3"><span className="size-4 rounded-full" style={{ background: project.color }} /><h2 className="font-semibold">{project.name}</h2></div><p className="mt-4 text-sm leading-6 text-[#66746d]">{project.description}</p>{project.countsAsRun && <div className="mt-4 flex items-center justify-between rounded-xl bg-[#f7f9f5] px-3 py-2 text-sm"><span className="text-[#66746d]">Räknas som Run</span><strong>{RUN_LIMIT} % Run totalt / {OTHER_PROJECTS_TARGET} % övrigt</strong></div>}</article>)}</div>
+    <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#176f4c]">Regler för klassificering</p><h1 className="mt-1 text-3xl font-semibold tracking-[-.04em]">Projekt och inställningar</h1><p className="mt-2 max-w-2xl text-[#66746d]">Namn och beskrivningar skickas med till AI:n varje gång den tolkar din arbetsdag.</p></div><button onClick={() => { setDraft({ id: `project-${uid()}`, name: "", description: "", color: "#65d39a", countsAsRun: false }); setProjectError(""); }} className="focus-ring flex items-center gap-2 rounded-xl bg-[#176f4c] px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> Lägg till projekt</button></div>
+    <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-5"><div><h2 className="font-semibold">Run-riktlinje</h2><p className="mt-1 max-w-xl text-sm leading-6 text-[#66746d]">Appen varnar när Run passerar gränsen, men du kan alltid bekräfta och spara tiden. Max 7,5 timmar per vardag fortsätter att vara en fast spärr.</p></div><label className="text-sm font-semibold">Andel Run<div className="mt-1 flex items-center gap-2"><input aria-label="Run-riktlinje i procent" type="number" min="0" max="100" step="1" value={runLimit} onChange={(event) => { const value = Number(event.target.value); if (Number.isFinite(value)) onRunLimitChange(Math.min(100, Math.max(0, value))); }} className="focus-ring h-11 w-24 rounded-xl border border-[#ccd8ce] bg-white px-3 text-base" /><span>%</span></div></label></div>
+    </div>
+    {draft && <div className="mt-5 rounded-[1.5rem] border border-[#8ab89b] bg-white p-6 shadow-sm"><div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{projects.some((project) => project.id === draft.id) ? "Redigera projekt" : "Nytt projekt"}</h2><button onClick={() => { setDraft(null); setProjectError(""); }} className="focus-ring text-sm font-semibold text-[#66746d]">Avbryt</button></div>{projectError && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm font-medium text-red-800">{projectError}</p>}<div className="mt-5 grid gap-4 sm:grid-cols-[1fr_110px]"><label className="text-sm font-semibold">Projektnamn<input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Exempel: Ny marknad" className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-[#ccd8ce] bg-white px-3 font-normal" /></label><label className="text-sm font-semibold">Färg<input type="color" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-[#ccd8ce] bg-white p-1" /></label><label className="text-sm font-semibold sm:col-span-2">Beskrivning för AI:n<textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={3} placeholder="Beskriv tydligt vilket arbete som hör till projektet…" className="focus-ring mt-1.5 w-full resize-y rounded-xl border border-[#ccd8ce] bg-white p-3 font-normal leading-6" /></label><label className="flex items-center gap-3 text-sm font-semibold sm:col-span-2"><input type="checkbox" checked={Boolean(draft.countsAsRun)} onChange={(event) => setDraft({ ...draft, countsAsRun: event.target.checked })} className="size-4 accent-[#176f4c]" /> Projektet räknas som Run</label></div><button onClick={saveProject} className="focus-ring mt-5 flex items-center gap-2 rounded-xl bg-[#176f4c] px-5 py-2.5 text-sm font-semibold text-white"><Check size={17} /> Spara projekt</button></div>}
+    <div className="mt-7 grid gap-4 md:grid-cols-2">{projects.map((project) => <article key={project.id} className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="size-4 shrink-0 rounded-full" style={{ background: project.color }} /><h2 className="font-semibold">{project.name}</h2></div><button onClick={() => { setDraft({ ...project }); setProjectError(""); }} aria-label={`Redigera ${project.name}`} className="focus-ring grid size-9 shrink-0 place-items-center rounded-lg text-[#66746d] hover:bg-[#f1f5ef]"><Pencil size={15} /></button></div><p className="mt-4 text-sm leading-6 text-[#66746d]">{project.description}</p>{project.countsAsRun && <div className="mt-4 flex items-center justify-between rounded-xl bg-[#f7f9f5] px-3 py-2 text-sm"><span className="text-[#66746d]">Räknas som Run</span><strong>{runLimit} % riktlinje</strong></div>}</article>)}</div>
     <div className="mt-7 rounded-[1.5rem] border border-[#dfe7dc] bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[#eaf4e8] text-[#176f4c]"><Brain size={20} /></span><div><h2 className="font-semibold">Sparade projektkorrigeringar</h2><p className="text-sm text-[#66746d]">{learningExamples.length} korrigeringar sparade i Turso · maximalt 50.</p></div></div><div className="flex flex-wrap items-center gap-3"><button onClick={onExportLearning} disabled={!learningExamples.length} className="focus-ring flex items-center gap-2 rounded-xl border border-[#ccd8ce] px-3 py-2 text-sm font-semibold text-[#176f4c] disabled:cursor-not-allowed disabled:opacity-35"><Download size={15} /> Ladda ner korrigeringar</button>{learningExamples.length > 0 && <button onClick={onClearLearning} className="focus-ring text-sm font-medium text-red-700">Radera korrigeringarna</button>}</div></div>
       <p className="mt-4 rounded-xl bg-[#f7f9f5] p-4 text-sm leading-6 text-[#66746d]">När en ny beskrivning liknar en tidigare korrigering kan den hjälpa till att välja rätt projekt. Liknande dubletter hoppas över och bara de 50 senaste relevanta korrigeringarna behålls.</p>
