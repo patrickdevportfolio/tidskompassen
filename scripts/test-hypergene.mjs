@@ -52,7 +52,7 @@ class Input extends Element {
   set value(value) { this._value = value; }
 }
 
-function fixture(dates, { rejectEditor = false } = {}) {
+function fixture(dates, { rejectEditor = false, rejectArrows = false } = {}) {
   const listeners = {};
   const keys = [];
   const writes = [];
@@ -90,6 +90,12 @@ function fixture(dates, { rejectEditor = false } = {}) {
   doc.handle = (target, event) => {
     if (event.type !== "keydown") return;
     keys.push(event.key);
+    if (event.key === "ArrowUp" && !rejectArrows) {
+      row.children[Number(target.getAttribute("aria-colindex")) - 1].focus();
+    } else if (event.key === "ArrowRight" && !rejectArrows) {
+      const cells = target.parentElement.children;
+      cells[cells.indexOf(target) + 1]?.focus();
+    }
     if (event.key === "Enter" && target.tagName === "INPUT") {
       const cell = target.parentElement;
       const hours = target.value;
@@ -124,6 +130,7 @@ test("one paste fills only nonempty days on the original activity row", async ()
   const f = fixture(dates);
   const event = await f.paste(payload([2, 0, 3.5, 0, 1]));
   assert.equal(event.prevented, true);
+  assert.equal(f.keys[0], "Enter");
   assert.deepEqual(f.writes, [
     { column: "day-0", hours: "2", row: "activity-1" },
     { column: "day-2", hours: "3,5", row: "activity-1" },
@@ -135,6 +142,21 @@ test("one paste fills only nonempty days on the original activity row", async ()
   assert.equal(f.keys.filter((key) => key === "ArrowUp").length, 2);
   assert.equal(f.keys.filter((key) => key === "ArrowRight").length, 4);
   assert.match(f.status(), /Klart: 3/);
+});
+
+test("leading empty days move right before the first Enter", async () => {
+  const f = fixture(dates);
+  await f.paste(payload([0, 0, 2, 0, 0]));
+  assert.deepEqual(f.keys.slice(0, 3), ["ArrowRight", "ArrowRight", "Enter"]);
+  assert.deepEqual(f.writes.map((item) => item.column), ["day-2"]);
+});
+
+test("unhandled arrow keys stop before writing into another day's or activity's cell", async () => {
+  const f = fixture(dates, { rejectArrows: true });
+  await f.paste(payload([1, 2, 0, 0, 0]));
+  assert.deepEqual(f.writes.map((item) => item.column), ["day-0"]);
+  assert.ok(f.nextRow.children.slice(1).every((cell) => cell.textContent === "5"));
+  assert.match(f.status(), /flyttade inte/);
 });
 
 test("a frozen row with the same data-id cannot hide the selected scrolling row", async () => {

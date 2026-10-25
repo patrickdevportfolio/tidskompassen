@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const slot = "__tidskompassenHypergeneV1";
-  const version = "1.1.0";
+  const version = "1.2.0";
   const prefix = "TIDSKOMPASSEN-HYPERGENE/1\n";
   if (window[slot] && window[slot].version === version) { window[slot].show("Hjälpen är redan på. Välj första vardagscellen och klistra in veckan."); return; }
   if (window[slot]) window[slot].cleanup();
@@ -108,19 +108,7 @@
       if (!column) throw new Error("Kunde inte identifiera dagskolumnen.");
       plan.push({ ...day, column, index });
     });
-    return { grid, rowId, row, rowParent: row.parentElement, plan };
-  }
-
-  function liveCell(context, column) {
-    // Frozen and scrolling sections can render separate rows with the same data-id.
-    // Search for the requested column across all matching rows, not just the first.
-    const rows = Array.from(context.grid.querySelectorAll('.b-grid-row[role="row"]')).filter((element) => element.getAttribute("data-id") === context.rowId);
-    const cells = rows.flatMap((row) => Array.from(row.querySelectorAll('.b-grid-cell[role="gridcell"]')).filter((element) => element.getAttribute("data-column") === column && visible(element)));
-    const original = cells.find((element) => element.closest('.b-grid-row[role="row"]') === context.row);
-    if (original) return original;
-    const sameSection = cells.filter((element) => element.closest('.b-grid-row[role="row"]').parentElement === context.rowParent);
-    if (sameSection.length === 1) return sameSection[0];
-    return cells.length === 1 ? cells[0] : null;
+    return { grid, rowId, firstIndex, plan };
   }
 
   function key(target, name) {
@@ -147,12 +135,35 @@
     return null;
   }
 
-  async function fill(context, item) {
-    let cell = await waitFor(() => liveCell(context, item.column), 800);
-    if (!cell) throw new Error("Kunde inte hitta en entydig synlig timcell på den valda aktivitetsraden. Markera första vardagen igen och klistra in.");
-    cell.scrollIntoView({ block: "nearest", inline: "nearest" });
-    cell.focus();
-    cell.click();
+  function isExpectedCell(context, cell, column) {
+    return cell && cell.isConnected && context.grid.contains(cell)
+      && cell.getAttribute("data-column") === column
+      && cell.closest('.b-grid-row[role="row"]')?.getAttribute("data-id") === context.rowId;
+  }
+
+  async function advance(context, doc, item, previousIndex) {
+    const active = doc.activeElement;
+    if (!active || !context.grid.contains(active)) throw new Error("Markeringen lämnade tabellen. Markera första vardagen och försök igen.");
+    if (previousIndex !== null) {
+      key(active, "ArrowUp");
+      await delay(80);
+    }
+    const start = previousIndex === null ? context.firstIndex : previousIndex;
+    for (let index = start; index < item.index; index++) {
+      if (cancelled) throw new Error("Avbrutet.");
+      key(doc.activeElement, "ArrowRight");
+      await delay(80);
+    }
+    const cell = await waitFor(() => {
+      const focused = cellOf(doc.activeElement);
+      return isExpectedCell(context, focused, item.column) ? focused : null;
+    }, 800);
+    if (!cell) throw new Error("Hypergene flyttade inte markeringen med piltangenterna till rätt dag. Inmatningen har stoppats.");
+    return cell;
+  }
+
+  async function fill(context, item, cell) {
+    // Start directly in the cell the user selected, then follow keyboard focus.
     key(cell, "Enter");
     const input = await waitFor(() => editorFor(context, cell), 1000);
     if (!input) throw new Error("Hypergene öppnade inte cellens redigering. Den här versionen kan kräva riktiga tangenttryckningar.");
@@ -164,7 +175,12 @@
     input.dispatchEvent(new View.Event("change", { bubbles: true }));
     key(input, "Enter");
     const committed = await waitFor(() => {
-      cell = liveCell(context, item.column);
+      if (!cell.isConnected) {
+        const id = cell.getAttribute("id");
+        const replacement = id && cell.ownerDocument.getElementById(id);
+        if (!isExpectedCell(context, replacement, item.column)) return false;
+        cell = replacement;
+      }
       if (!cell || (visible(input) && (cell.contains(input) || cell.ownerDocument.activeElement === input))) return false;
       const value = Number(cell.textContent.replace(/[\s\u00a0]/g, "").replace(",", "."));
       return value === item.hours;
@@ -189,18 +205,14 @@
       if (!context.plan.length) { show("Veckan har inga timmar i vald månad. Inget ändrat."); return; }
       busy = true;
       cancelled = false;
+      cell.focus();
       let previousIndex = null;
       for (const item of context.plan) {
         if (cancelled) throw new Error("Avbrutet.");
-        if (previousIndex !== null) {
-          const active = cell.ownerDocument.activeElement;
-          if (active && context.grid.contains(active)) {
-            key(active, "ArrowUp");
-            for (let offset = previousIndex; offset < item.index; offset++) key(cell.ownerDocument.activeElement || active, "ArrowRight");
-          }
-        }
+        const target = previousIndex === null && item.index === context.firstIndex
+          ? cell : await advance(context, cell.ownerDocument, item, previousIndex);
         show("Fyller " + String(data.project || "projektet") + ": " + item.date + " · " + String(item.hours).replace(".", ",") + " h. Escape avbryter.");
-        await fill(context, item);
+        await fill(context, item, target);
         completed++;
         previousIndex = item.index;
       }
