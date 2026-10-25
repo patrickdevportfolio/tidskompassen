@@ -1,9 +1,9 @@
 (function () {
   "use strict";
   const slot = "__tidskompassenHypergeneV1";
-  const version = "V4";
+  const version = "V5";
   const prefix = "TIDSKOMPASSEN-HYPERGENE/1\n";
-  if (window[slot] && window[slot].version === version) { window[slot].show("Hjälpen är redan på. Välj första vardagscellen och klistra in veckan."); return; }
+  if (window[slot] && window[slot].version === version) { window[slot].refresh(); window[slot].show("Hjälpen är återansluten. Välj första vardagscellen i den nya veckan och klistra in."); return; }
   if (window[slot]) window[slot].cleanup();
   let busy = false;
   let cancelled = false;
@@ -11,6 +11,9 @@
   let panel;
   let message;
   const documents = [];
+  const frameListeners = new Map();
+  const observers = new Map();
+  let refreshTimer = null;
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const visible = (element) => element && element.isConnected && element.getClientRects().length > 0;
 
@@ -37,11 +40,10 @@
 
   function cleanup() {
     cancelled = true;
-    for (const doc of documents) {
-      doc.removeEventListener("paste", onPaste, true);
-      doc.removeEventListener("pointerdown", rememberCell, true);
-      doc.removeEventListener("keydown", onKey, true);
-    }
+    if (refreshTimer !== null) clearTimeout(refreshTimer);
+    for (const doc of [...documents]) detach(doc);
+    for (const [frame, listener] of frameListeners) frame.removeEventListener("load", listener);
+    frameListeners.clear();
     if (panel) panel.remove();
     delete window[slot];
   }
@@ -51,8 +53,7 @@
   }
 
   function rememberCell(event) {
-    const cell = cellOf(event.target);
-    if (cell) selectedCell = cell;
+    selectedCell = cellOf(event.target);
   }
 
   function onKey(event) {
@@ -74,7 +75,7 @@
 
   function headerInfo(grid, cell) {
     const column = cell.getAttribute("data-column");
-    const header = Array.from(grid.querySelectorAll('[role="columnheader"], .b-grid-header')).find((element) => column && element.getAttribute("data-column") === column);
+    const header = Array.from(grid.querySelectorAll('[role="columnheader"], .b-grid-header')).find((element) => column && element.getAttribute("data-column") === column && visible(element));
     if (!header) return {};
     const label = [header.textContent, header.getAttribute("aria-label"), header.getAttribute("title")].filter(Boolean).join(" ");
     const date = label.match(/\b\d{4}-\d{2}-\d{2}\b/);
@@ -121,7 +122,7 @@
   function editorFor(context, cell) {
     const doc = cell.ownerDocument;
     const focused = doc.activeElement;
-    if (focused && focused.matches("input:not([readonly]):not([disabled])") && (cell.contains(focused) || context.grid.contains(focused) || focused.closest(".b-editor"))) return focused;
+    if (focused && visible(focused) && focused.matches("input:not([readonly]):not([disabled])") && (cell.contains(focused) || context.grid.contains(focused) || focused.closest(".b-editor"))) return focused;
     return Array.from(context.grid.querySelectorAll('input:not([readonly]):not([disabled])')).find((input) => visible(input) && input.closest(".b-editor, .b-editing"));
   }
 
@@ -164,6 +165,8 @@
   }
 
   async function fill(context, item, cell) {
+    const currentHeader = headerInfo(context.grid, cell);
+    if (currentHeader.date && currentHeader.date !== item.date) throw new Error("Veckan ändrades under inmatningen. Kopiera den nya veckan och börja om från första vardagen.");
     // Start directly in the cell the user selected, then follow keyboard focus.
     key(cell, "Enter");
     const input = await waitFor(() => editorFor(context, cell), 1000);
@@ -191,7 +194,18 @@
 
   async function onPaste(event) {
     const text = event.clipboardData && event.clipboardData.getData("text/plain");
-    if (!text || !text.startsWith(prefix)) return;
+    if (!text || !text.startsWith(prefix)) {
+      if (text && cellOf(event.target)) {
+        if (text.trim().startsWith("javascript:")) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          show("Du har kopierat bokmärkeskoden. Gå tillbaka till Tidskompassen och klicka Kopiera veckan vid projektet. Markera sedan första vardagen här och klistra in igen.");
+        } else {
+          show("Hjälpen är på, men urklippet innehåller vanlig text. För automatisk veckoinmatning: klicka Kopiera veckan vid projektet i Tidskompassen och klistra in igen.");
+        }
+      }
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     if (busy) { show("En vecka fylls redan i. Escape avbryter."); return; }
@@ -220,7 +234,26 @@
       show("Klart: " + completed + " dagar ifyllda. Tomma dagar lämnades orörda. Kontrollera värdena och klicka Spara i Hypergene.");
     } catch (error) {
       if (window[slot]) show(error.message + (busy ? " " + completed + " dagar bekräftade. Kontrollera även senast markerade cellen. Hjälpen har inte klickat Spara." : ""));
-    } finally { busy = false; }
+    } finally { busy = false; selectedCell = null; }
+  }
+
+  function detach(doc) {
+    doc.removeEventListener("paste", onPaste, true);
+    doc.removeEventListener("pointerdown", rememberCell, true);
+    doc.removeEventListener("keydown", onKey, true);
+    observers.get(doc)?.disconnect();
+    observers.delete(doc);
+    const index = documents.indexOf(doc);
+    if (index !== -1) documents.splice(index, 1);
+  }
+
+  function queueRefresh() {
+    if (refreshTimer !== null) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      try { refresh(); }
+      catch (error) { show("Kunde inte återansluta till tabellen: " + error.message + ". Klicka på bokmärket igen."); }
+    }, 50);
   }
 
   function attach(doc) {
@@ -229,13 +262,44 @@
     doc.addEventListener("paste", onPaste, true);
     doc.addEventListener("pointerdown", rememberCell, true);
     doc.addEventListener("keydown", onKey, true);
-    for (const frame of doc.querySelectorAll("iframe")) {
-      try { if (frame.contentDocument) attach(frame.contentDocument); } catch { /* Cross-origin frames are not accessible. */ }
+    const Observer = doc.defaultView?.MutationObserver;
+    if (Observer && doc.documentElement) {
+      const observer = new Observer((records) => {
+        const frameChanged = records.some((record) => [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeType === 1 && (node.tagName === "IFRAME" || node.querySelector?.("iframe"))));
+        if (frameChanged) queueRefresh();
+      });
+      observer.observe(doc.documentElement, { childList: true, subtree: true });
+      observers.set(doc, observer);
     }
   }
 
-  window[slot] = { version, show, cleanup };
+  function refresh() {
+    const currentDocuments = [];
+    const currentFrames = [];
+    function collect(doc) {
+      if (!doc || currentDocuments.includes(doc)) return;
+      currentDocuments.push(doc);
+      for (const frame of doc.querySelectorAll("iframe")) {
+        currentFrames.push(frame);
+        try { collect(frame.contentDocument); } catch { /* Cross-origin frames are not accessible. */ }
+      }
+    }
+    collect(document);
+    for (const doc of [...documents]) if (!currentDocuments.includes(doc)) detach(doc);
+    // A document can keep its identity while navigation clears its listeners.
+    // Explicitly rebind on frame loads and bookmark re-activation as well.
+    for (const doc of currentDocuments) { if (documents.includes(doc)) detach(doc); attach(doc); }
+    for (const [frame, listener] of frameListeners) {
+      if (!currentFrames.includes(frame)) { frame.removeEventListener("load", listener); frameListeners.delete(frame); }
+    }
+    for (const frame of currentFrames) {
+      if (!frameListeners.has(frame)) { const listener = () => refresh(); frame.addEventListener("load", listener); frameListeners.set(frame, listener); }
+    }
+    if (selectedCell && (!selectedCell.isConnected || !currentDocuments.includes(selectedCell.ownerDocument))) selectedCell = null;
+  }
+
+  window[slot] = { version, show, cleanup, refresh };
   show("Hjälpen är på. Välj rätt projekt och vecka, enkelklicka på första synliga vardagscellen i aktivitetsraden och klistra in. Hjälpen klickar aldrig Spara.");
-  try { attach(document); }
+  try { refresh(); }
   catch (error) { cleanup(); throw error; }
 }());

@@ -51,6 +51,7 @@ export function HypergeneBookmarklet() {
         <li>Kontrollera timmarna och spara i Hypergene.</li>
       </ol>
       <p>Tomma dagar och dagar utanför vald månad lämnas orörda. Escape avbryter. Hjälpen sparar aldrig åt dig.</p>
+      <p>Nästa vecka: välj och kopiera den nya veckan här, byt vecka i Hypergene och markera första vardagscellen igen. Hjälpen återansluter automatiskt när en tabellram laddas om. Klicka på bokmärket igen om den behöver återanslutas manuellt.</p>
       <p className="text-amber-200">Syns ingen {version}-ruta inne i Hypergene? Då är hjälpen inte igång och inklistringen kan inte börja. Kontrollera att du klickat på det nya bokmärket i bokmärkesfältet. Om rutan fortfarande saknas kan webbläsaren eller Hypergene blockera bokmärket.</p>
       <p className="text-[#aab8ae]">Hjälpen körs bara i den öppna fliken och skickar ingen data vidare. Den behöver provas i din Hypergene-version.</p>
     </div>}

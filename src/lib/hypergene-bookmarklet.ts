@@ -1,6 +1,6 @@
 // Increment the visible V-number for every shipped helper change. The embedded
 // version in public/hypergene-helper.js must match; the URL builder enforces it.
-export const HYPERGENE_HELPER_VERSION = "V4";
+export const HYPERGENE_HELPER_VERSION = "V5";
 
 export function hypergeneBookmarkletUrl(script: string) {
   if (!script.includes(`const version = "${HYPERGENE_HELPER_VERSION}";`)) {

@@ -23,10 +23,14 @@ class Element {
     this.parentElement = null;
     this.isConnected = true;
     this.style = {};
+    this.nodeType = 1;
+    this.listeners = {};
     this._text = "";
     this.classList = { contains: (name) => (this.attrs.class || "").split(" ").includes(name) };
   }
   setAttribute(key, value) { this.attrs[key] = value; }
+  addEventListener(name, handler) { this.listeners[name] = handler; }
+  removeEventListener(name) { delete this.listeners[name]; }
   getAttribute(key) { return this.attrs[key] ?? null; }
   append(...children) { for (const child of children) { if (child.parentElement) child.parentElement.children = child.parentElement.children.filter((item) => item !== child); child.parentElement = this; this.children.push(child); } }
   remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this); }
@@ -55,12 +59,13 @@ class Input extends Element {
   set value(value) { this._value = value; }
 }
 
-function fixture(dates, { rejectEditor = false, rejectArrows = false } = {}) {
+function fixture(dates, { rejectEditor = false, rejectArrows = false, activate = true } = {}) {
   const listeners = {};
   const keys = [];
   const writes = [];
   const doc = {
     listeners,
+    observers: [],
     createElement: (tag) => new Element(doc, tag),
     addEventListener: (name, fn) => { listeners[name] = fn; },
     removeEventListener: (name) => { delete listeners[name]; },
@@ -114,9 +119,14 @@ function fixture(dates, { rejectEditor = false, rejectArrows = false } = {}) {
     }
   };
   class Event { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } }
-  doc.defaultView = { Event, KeyboardEvent: Event, HTMLInputElement: Input };
+  class MutationObserver {
+    constructor(callback) { this.callback = callback; this.active = true; doc.observers.push(this); }
+    observe() {}
+    disconnect() { this.active = false; }
+  }
+  doc.defaultView = { Event, KeyboardEvent: Event, HTMLInputElement: Input, MutationObserver };
   const window = { document: doc };
-  vm.runInNewContext(source, { window, document: doc, setTimeout, Date, console });
+  if (activate) vm.runInNewContext(source, { window, document: doc, setTimeout, clearTimeout, Date, console });
   const paste = async (text, target = row.children[1]) => {
     target.focus();
     const event = { target, clipboardData: { getData: () => text }, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} };
@@ -130,14 +140,14 @@ const dates = ["2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22", "2026-10-
 const payload = (values, weekDates = dates, month = "2026-10") => hypergeneClipboardText("Designsystem", month, weekDates.map((date, i) => ({ date, hours: values[i] })));
 
 test("installed bookmarklet uses the displayed V-number and reports startup errors", () => {
-  assert.equal(HYPERGENE_HELPER_VERSION, "V4");
+  assert.equal(HYPERGENE_HELPER_VERSION, "V5");
   assert.doesNotThrow(() => new vm.Script(decodeURIComponent(hypergeneBookmarkletUrl(source).slice("javascript:".length))));
-  assert.throws(() => hypergeneBookmarkletUrl(source.replace('const version = "V4";', 'const version = "V3";')), /Fel version/);
+  assert.throws(() => hypergeneBookmarkletUrl(source.replace('const version = "V5";', 'const version = "V4";')), /Fel version/);
   const errors = [];
-  const code = decodeURIComponent(hypergeneBookmarkletUrl('(function () { const version = "V4"; throw new Error("Kunde inte läsa tabellen"); }());').slice("javascript:".length));
+  const code = decodeURIComponent(hypergeneBookmarkletUrl('(function () { const version = "V5"; throw new Error("Kunde inte läsa tabellen"); }());').slice("javascript:".length));
   const result = vm.runInNewContext(code, { alert: (message) => errors.push(message) });
   assert.equal(result, undefined);
-  assert.match(errors[0], /Hypergene V4 kunde inte starta: Kunde inte läsa tabellen/);
+  assert.match(errors[0], /Hypergene V5 kunde inte starta: Kunde inte läsa tabellen/);
 });
 
 test("activation panel moves into a fullscreen grid so it remains visible", () => {
@@ -146,7 +156,80 @@ test("activation panel moves into a fullscreen grid so it remains visible", () =
   f.window.__tidskompassenHypergeneV1.show("Hjälpen är på");
   const panel = f.grid.children.find((element) => element.getAttribute("role") === "status");
   assert.ok(panel);
-  assert.match(panel.children[0].textContent, /V4/);
+  assert.match(panel.children[0].textContent, /V5/);
+});
+
+test("two successive week pastes use fresh dates and leave no completed-run state", async () => {
+  const f = fixture(dates);
+  await f.paste(payload([1, 2, 0, 0, 0]));
+  const nextDates = ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"];
+  f.grid.querySelectorAll('[role="columnheader"]').forEach((header, index) => { header.textContent = nextDates[index]; });
+  await f.paste(payload([3, 0, 4, 0, 0], nextDates));
+  assert.deepEqual(f.writes.map((item) => item.hours), ["1", "2", "3", "4"]);
+  assert.match(f.status(), /Klart: 2/);
+});
+
+test("week reload inside an iframe attaches the replacement document and detaches the old one", async () => {
+  const host = fixture(dates);
+  const first = fixture(dates, { activate: false });
+  const frame = new Element(host.doc, "iframe");
+  frame.contentDocument = first.doc;
+  host.doc.body.append(frame);
+  host.window.__tidskompassenHypergeneV1.refresh();
+  await first.paste(payload([1, 0, 0, 0, 0]));
+  assert.equal(first.writes.length, 1);
+  const nextDates = ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"];
+  const second = fixture(nextDates, { activate: false });
+  frame.contentDocument = second.doc;
+  frame.listeners.load();
+  assert.equal(first.doc.listeners.paste, undefined);
+  assert.equal(first.doc.observers[0].active, false);
+  await second.paste(payload([2, 0, 0, 0, 0], nextDates));
+  assert.equal(second.writes[0].hours, "2");
+  host.window.__tidskompassenHypergeneV1.cleanup();
+  assert.equal(second.doc.listeners.paste, undefined);
+  assert.equal(frame.listeners.load, undefined);
+});
+
+test("a newly inserted week iframe is discovered automatically", async () => {
+  const host = fixture(dates);
+  const child = fixture(dates, { activate: false });
+  const frame = new Element(host.doc, "iframe");
+  frame.contentDocument = child.doc;
+  host.doc.body.append(frame);
+  host.doc.observers[0].callback([{ addedNodes: [frame], removedNodes: [] }]);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(typeof child.doc.listeners.paste, "function");
+  await child.paste(payload([2.5, 0, 0, 0, 0]));
+  assert.equal(child.writes[0].hours, "2,5");
+});
+
+test("hidden headers left over from a previous week do not reject the current week", async () => {
+  const f = fixture(dates);
+  const oldHeader = new Element(f.doc, "div", { class: "b-grid-header", role: "columnheader", "data-column": "day-0" });
+  oldHeader.textContent = "2026-10-12";
+  oldHeader.hidden = true;
+  oldHeader.parentElement = f.grid;
+  f.grid.children.unshift(oldHeader);
+  await f.paste(payload([2, 0, 0, 0, 0]));
+  assert.equal(f.writes[0].hours, "2");
+});
+
+test("bookmark re-activation restores listeners if navigation cleared them on the same document", async () => {
+  const f = fixture(dates);
+  delete f.doc.listeners.paste;
+  vm.runInNewContext(source, { window: f.window });
+  assert.equal(typeof f.doc.listeners.paste, "function");
+  await f.paste(payload([3, 0, 0, 0, 0]));
+  assert.equal(f.writes[0].hours, "3");
+});
+
+test("copying bookmark code by mistake gives instructions instead of putting code in a time cell", async () => {
+  const f = fixture(dates);
+  const event = await f.paste("javascript:void(0)");
+  assert.equal(event.prevented, true);
+  assert.match(f.status(), /Du har kopierat bokmärkeskoden/);
+  assert.equal(f.writes.length, 0);
 });
 
 test("one paste fills only nonempty days on the original activity row", async () => {
