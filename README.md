@@ -38,6 +38,19 @@ När en månadssammanfattning har genererats aktiveras **Ladda ner hela rapporte
 
 Under **Projekt och korrigeringar** går det att radera den valda månaden utan att påverka andra månader eller korrigeringsminnet. **Radera all data** kräver en extra bekräftelse och tar bort all appdata från Turso.
 
+## Klistra in en vecka i Hypergene
+
+Under **Historik → Installera bokmärke för Hypergene** finns ett självständigt bookmarklet. Dra länken till bokmärkesfältet, eller kopiera bokmärkeskoden till ett nytt bokmärkes URL. Ingen extension, extern kodhämtning eller installation krävs i Hypergene.
+
+1. Kopiera projektets vecka i Tidskompassen.
+2. Välj projekt, aktivitet och vecka i Hypergene och aktivera bokmärket där.
+3. Enkelklicka på veckans första synliga vardagscell i rätt aktivitetsrad. Klistra in en gång.
+4. Kontrollera resultatet och klicka själv Spara i Hypergene.
+
+Hjälpen lyssnar bara på det versionsmärkta veckounderlaget. Den fyller redigeringsfält genom input/change och Enter, läser tillbaka varje värde och behåller originalradens `data-id` och dagskolumnens `data-column`. Tomma dagar och datum utanför vald månad lämnas orörda. Escape avbryter; aktivera igen efter omladdning. Datum i tabellhuvudet kontrolleras när de går att läsa. Rätt projekt och vecka behöver fortfarande väljas av användaren.
+
+Kör `node --test scripts/test-hypergene.mjs` för de lokala testerna av inklistringsflödet och månadsskiften. De simulerar HTML-strukturen från Hypergene, men ersätter inte verifiering mot den riktiga installationen. CSP, cross-origin-iframes eller krav på betrodda tangenttryckningar kan stoppa bookmarklet-koden. Hjälpen försöker inte kringgå sådana begränsningar och klickar aldrig Spara.
+
 ## Starta lokalt
 
 ```powershell

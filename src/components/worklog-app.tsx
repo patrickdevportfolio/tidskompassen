@@ -6,6 +6,8 @@ import {
   FileDown, FileText, LayoutDashboard, LogOut, Mic, Pencil, Plus, RotateCcw, Settings2, Sparkles, Square, Trash2,
 } from "lucide-react";
 import { defaultProjects, type InterpretedEntry, type LearningExample, type MonthlyTexts, type Project, type WorkEntry } from "@/lib/types";
+import { hypergeneClipboardText } from "@/lib/hypergene-clipboard";
+import { HypergeneBookmarklet } from "@/components/hypergene-bookmarklet";
 
 const DEFAULT_RUN_LIMIT = 19;
 const HOURS_PER_WEEKDAY = 7.5;
@@ -124,34 +126,15 @@ function shortDayLabel(value: string) {
   return label.charAt(0).toLocaleUpperCase("sv-SE") + label.slice(1);
 }
 
-function hypergeneRowValues(week: WeekGroup, projectId: string, selectedMonth: string) {
-  const weekdays = weekdaysForWeek(week);
-  const entries = week.days.flatMap(([, dayEntries]) => dayEntries);
-  return weekdays.map((date) => date.startsWith(selectedMonth)
-    ? hypergeneHours(entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0))
-    : "0");
-}
-
 const hypergeneHours = (hours: number) => String(round(hours)).replace(".", ",");
 
-async function copyHypergeneWeek(week: WeekGroup, projectId: string, selectedMonth: string) {
-  const values = hypergeneRowValues(week, projectId, selectedMonth);
-  const plainText = values.join("\t");
-
-  if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
-    const htmlTable = `<table><tbody><tr>${values.map((value) => `<td>${value}</td>`).join("")}</tr></tbody></table>`;
-    try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/plain": new Blob([plainText], { type: "text/plain" }),
-        "text/html": new Blob([htmlTable], { type: "text/html" }),
-      })]);
-      return;
-    } catch {
-      // Some browsers expose rich clipboard APIs but reject HTML. TSV remains a safe fallback.
-    }
-  }
-
-  await navigator.clipboard.writeText(plainText);
+async function copyHypergeneWeek(week: WeekGroup, projectId: string, selectedMonth: string, projectName: string) {
+  const entries = week.days.flatMap(([, dayEntries]) => dayEntries);
+  const days = weekdaysForWeek(week).map((date) => ({
+    date,
+    hours: entries.filter((entry) => entry.projectId === projectId && entry.date === date).reduce((sum, entry) => sum + entry.hours, 0),
+  }));
+  await navigator.clipboard.writeText(hypergeneClipboardText(projectName, selectedMonth, days));
 }
 
 function learnedProject(text: string, examples: LearningExample[]) {
@@ -733,6 +716,7 @@ function History({ days, projects, selectedMonth, onEdit, onDelete, onAdd }: { d
   const [selectedProjectId, setSelectedProjectId] = useState("all");
   const [copiedProjectId, setCopiedProjectId] = useState<string | null>(null);
   const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState("");
   const activeWeek = weeks.find((week) => week.key === selectedWeekKey) || weeks[0];
   const weekdays = activeWeek ? weekdaysForWeek(activeWeek) : [];
   const weekEntries = activeWeek?.days.flatMap(([, dayEntries]) => dayEntries) || [];
@@ -769,13 +753,15 @@ function History({ days, projects, selectedMonth, onEdit, onDelete, onAdd }: { d
                   return <td key={date} className="px-1 py-1 text-center tabular-nums"><button onClick={async () => { await navigator.clipboard.writeText(hypergeneHours(hours)); setCopiedCellKey(cellKey); window.setTimeout(() => setCopiedCellKey((current) => current === cellKey ? null : current), 1500); }} aria-label={`Kopiera ${hypergeneHours(hours)} timmar för ${shortDayLabel(date)}`} title="Kopiera endast denna dags värde" className={`focus-ring inline-flex min-w-12 items-center justify-center gap-1 rounded-lg px-3 py-2 font-semibold transition hover:bg-[#304037] ${hours ? "text-[#edf4ee]" : "text-[#66746d]"}`}>{copiedCellKey === cellKey && <Check size={13} className="text-[#65d39a]" />}{hypergeneHours(hours)}</button></td>;
                 })}
                 <td className="px-4 py-3 text-right font-bold tabular-nums">{round(projectHours)} h</td>
-                <td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; await copyHypergeneWeek(activeWeek, project.id, selectedMonth); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-32 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Veckan kopierad" : "Kopiera veckan"}</button></td>
+                <td className="px-3 py-2 text-right"><button onClick={async () => { if (!activeWeek) return; try { await copyHypergeneWeek(activeWeek, project.id, selectedMonth, project.name); setCopyError(""); setCopiedProjectId(project.id); window.setTimeout(() => setCopiedProjectId((current) => current === project.id ? null : current), 1800); } catch { setCopyError("Kunde inte kopiera veckan. Tillåt urklipp i webbläsaren och försök igen."); } }} aria-label={`Kopiera ${project.name} för ${activeWeek?.label || "vald vecka"}`} className="focus-ring inline-flex min-w-32 items-center justify-center gap-2 rounded-lg border border-[#4a5e50] px-3 py-2 text-xs font-semibold text-[#65d39a] hover:bg-[#26372c]">{copiedProjectId === project.id ? <Check size={14} /> : <Copy size={14} />}{copiedProjectId === project.id ? "Veckan kopierad" : "Kopiera veckan"}</button></td>
               </tr>;
             })}</tbody>
             <tfoot className="border-t border-[#4a5e50] bg-[#142019]"><tr><th className="px-4 py-3 text-left font-semibold">Totalt</th>{weekdays.map((date) => <td key={date} className="px-3 py-3 text-center font-semibold tabular-nums">{round(matrixProjects.reduce((sum, project) => sum + hoursFor(project.id, date), 0))} h</td>)}<td className="px-4 py-3 text-right font-bold tabular-nums text-[#65d39a]">{round(visibleHours)} h</td><td /></tr></tfoot>
           </table>
         </div>
-        <div className="mt-3 space-y-1 text-xs leading-5 text-[#aab8ae]"><p><strong className="text-[#c4d0c7]">Hela veckan:</strong> knappen kopierar måndag–fredag som fem separata celler. Dagar utanför den valda månaden kopieras som 0.</p><p><strong className="text-[#c4d0c7]">Viktigt:</strong> enkelklicka på måndagscellen i Hypergene och klistra in en gång. Dubbelklick öppnar cellens textläge och kan lägga alla värden i samma cell.</p></div>
+        {copyError && <p role="alert" className="mt-3 text-sm text-amber-200">{copyError}</p>}
+        <p className="mt-3 text-sm leading-6 text-[#aab8ae]">Kopiera veckan använder bokmärkeshjälpen i Hypergene. Aktivera bokmärket där, välj första synliga vardagscellen i rätt aktivitetsrad och klistra in en gång. Tomma dagar och dagar utanför vald månad hoppas över. Du kan också klicka på ett enskilt timvärde för vanlig kopiering.</p>
+        <HypergeneBookmarklet />
       </section>
 
       <section className="mt-6"><div className="mb-3 flex items-center justify-between px-1"><div><p className="text-sm font-medium text-[#176f4c]">Underlag</p><h2 className="mt-0.5 text-xl font-semibold">Detaljer för {activeWeek?.label.toLocaleLowerCase("sv-SE")}</h2></div><strong className="text-sm">{round(visibleHours)} h</strong></div>

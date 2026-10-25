@@ -1,0 +1,207 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+
+const source = fs.readFileSync("public/hypergene-helper.js", "utf8");
+const clipboardModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/lib/hypergene-clipboard.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: clipboardModule.exports });
+const { hypergeneClipboardText } = clipboardModule.exports;
+
+// A small grid fixture reproduces the photographed row/column attributes and
+// Enter -> editor -> Enter -> next-row behavior without requiring Hypergene access.
+class Element {
+  constructor(doc, tag = "div", attrs = {}) {
+    this.ownerDocument = doc;
+    this.tagName = tag.toUpperCase();
+    this.attrs = attrs;
+    this.children = [];
+    this.parentElement = null;
+    this.isConnected = true;
+    this.style = {};
+    this._text = "";
+    this.classList = { contains: (name) => (this.attrs.class || "").split(" ").includes(name) };
+  }
+  setAttribute(key, value) { this.attrs[key] = value; }
+  getAttribute(key) { return this.attrs[key] ?? null; }
+  append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+  remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this); }
+  contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
+  matches(selector) {
+    if (selector.includes(",")) return selector.split(",").some((part) => this.matches(part.trim()));
+    if (selector.startsWith("input")) return this.tagName === "INPUT";
+    if (selector === "iframe") return this.tagName === "IFRAME";
+    const className = selector.match(/^\.([\w-]+)/)?.[1];
+    const role = selector.match(/\[role="(.*?)"\]/)?.[1];
+    return Boolean(className || role) && (!className || this.classList.contains(className)) && (!role || this.attrs.role === role);
+  }
+  querySelectorAll(selector) { return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]); }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }
+  get textContent() { return this._text + this.children.map((child) => child.textContent).join(""); }
+  set textContent(value) { this._text = value; this.children = []; }
+  getClientRects() { return this.isConnected ? [{}] : []; }
+  scrollIntoView() {}
+  focus() { this.ownerDocument.activeElement = this; }
+  click() { this.focus(); }
+  dispatchEvent(event) { this.ownerDocument.handle(this, event); return true; }
+}
+class Input extends Element {
+  constructor(doc) { super(doc, "input"); this.type = "text"; }
+  get value() { return this._value || ""; }
+  set value(value) { this._value = value; }
+}
+
+function fixture(dates, { rejectEditor = false } = {}) {
+  const listeners = {};
+  const keys = [];
+  const writes = [];
+  const doc = {
+    listeners,
+    createElement: (tag) => new Element(doc, tag),
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+    removeEventListener: (name) => { delete listeners[name]; },
+  };
+  doc.body = new Element(doc, "body");
+  doc.documentElement = doc.body;
+  doc.querySelectorAll = (selector) => doc.body.querySelectorAll(selector);
+  const grid = new Element(doc, "div", { class: "b-grid", role: "grid" });
+  doc.body.append(grid);
+  dates.forEach((date, index) => {
+    const header = new Element(doc, "div", { class: "b-grid-header", role: "columnheader", "data-column": `day-${index}` });
+    header.textContent = date;
+    grid.append(header);
+  });
+  const makeRow = (id, hours) => {
+    const row = new Element(doc, "div", { class: "b-grid-row", role: "row", "data-id": id });
+    const name = new Element(doc, "div", { class: "b-grid-cell", role: "gridcell", "aria-colindex": "1", "data-column": "name" });
+    name.textContent = id;
+    row.append(name);
+    dates.forEach((date, index) => {
+      const cell = new Element(doc, "div", { class: "b-grid-cell b-number-cell", role: "gridcell", "aria-colindex": String(index + 2), "data-column": `day-${index}` });
+      cell.textContent = String(hours);
+      row.append(cell);
+    });
+    grid.append(row);
+    return row;
+  };
+  const row = makeRow("activity-1", 6);
+  const nextRow = makeRow("activity-2", 5);
+  doc.handle = (target, event) => {
+    if (event.type !== "keydown") return;
+    keys.push(event.key);
+    if (event.key === "Enter" && target.tagName === "INPUT") {
+      const cell = target.parentElement;
+      const hours = target.value;
+      target.remove();
+      cell.textContent = hours;
+      writes.push({ column: cell.getAttribute("data-column"), hours, row: cell.parentElement.getAttribute("data-id") });
+      nextRow.children[Number(cell.getAttribute("aria-colindex")) - 1].focus();
+    } else if (event.key === "Enter" && !rejectEditor && target.classList.contains("b-number-cell")) {
+      target._text = "";
+      const input = new Input(doc);
+      target.append(input);
+      input.focus();
+    }
+  };
+  class Event { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } }
+  doc.defaultView = { Event, KeyboardEvent: Event, HTMLInputElement: Input };
+  const window = { document: doc };
+  vm.runInNewContext(source, { window, document: doc, setTimeout, Date, console });
+  const paste = async (text, target = row.children[1]) => {
+    target.focus();
+    const event = { target, clipboardData: { getData: () => text }, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} };
+    await listeners.paste(event);
+    return event;
+  };
+  return { doc, grid, row, nextRow, paste, writes, keys, status: () => doc.body.children.find((element) => element.getAttribute("role") === "status").children[1].textContent, window };
+}
+
+const dates = ["2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22", "2026-10-23"];
+const payload = (values, weekDates = dates, month = "2026-10") => hypergeneClipboardText("Designsystem", month, weekDates.map((date, i) => ({ date, hours: values[i] })));
+
+test("one paste fills only nonempty days on the original activity row", async () => {
+  const f = fixture(dates);
+  const event = await f.paste(payload([2, 0, 3.5, 0, 1]));
+  assert.equal(event.prevented, true);
+  assert.deepEqual(f.writes, [
+    { column: "day-0", hours: "2", row: "activity-1" },
+    { column: "day-2", hours: "3,5", row: "activity-1" },
+    { column: "day-4", hours: "1", row: "activity-1" },
+  ]);
+  assert.equal(f.row.children[2].textContent, "6");
+  assert.equal(f.row.children[4].textContent, "6");
+  assert.ok(f.nextRow.children.slice(1).every((cell) => cell.textContent === "5"));
+  assert.equal(f.keys.filter((key) => key === "ArrowUp").length, 2);
+  assert.equal(f.keys.filter((key) => key === "ArrowRight").length, 4);
+  assert.match(f.status(), /Klart: 3/);
+});
+
+test("month boundary: first visible Thursday maps to Thursday and September is excluded", async () => {
+  const weekDates = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"];
+  const f = fixture(weekDates.slice(3));
+  await f.paste(payload([2, 3, 4, 2.5, 1], weekDates));
+  assert.deepEqual(f.writes.map((item) => item.hours), ["2,5", "1"]);
+  assert.match(f.status(), /Klart: 2/);
+});
+
+test("month boundary with the entire week visible preserves the other month's cells", async () => {
+  const weekDates = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"];
+  const f = fixture(weekDates);
+  await f.paste(payload([2, 3, 4, 2.5, 0], weekDates));
+  assert.deepEqual(f.writes.map((item) => item.column), ["day-3"]);
+  assert.ok(f.row.children.slice(1, 4).every((cell) => cell.textContent === "6"));
+  assert.equal(f.row.children[5].textContent, "6");
+});
+
+test("wrong Hypergene week is rejected before any cell is changed", async () => {
+  const f = fixture(["2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16"]);
+  await f.paste(payload([2, 0, 3, 0, 1]));
+  assert.equal(f.writes.length, 0);
+  assert.match(f.status(), /matchar inte/);
+});
+
+test("ordinary clipboard text passes through; all-empty and quarter-hour payloads cannot edit", async () => {
+  const f = fixture(dates);
+  assert.equal((await f.paste("vanlig text")).prevented, false);
+  await f.paste(payload([0, 0, 0, 0, 0]));
+  assert.match(f.status(), /Inget ändrat/);
+  await f.paste(payload([0.75, 0, 0, 0, 0]));
+  assert.match(f.status(), /ogiltiga timmar/);
+  assert.equal(f.writes.length, 0);
+});
+
+test("helper stops when synthetic Enter cannot open an editor", async () => {
+  const f = fixture(dates, { rejectEditor: true });
+  await f.paste(payload([1, 2, 3, 0, 0]));
+  assert.equal(f.writes.length, 0);
+  assert.match(f.status(), /öppnade inte/);
+});
+
+test("Escape stops in-progress filling before an editor receives a value", async () => {
+  const f = fixture(dates);
+  const pending = f.paste(payload([1, 2, 3, 0, 0]));
+  f.doc.listeners.keydown({ key: "Escape" });
+  await pending;
+  assert.equal(f.writes.length, 0);
+  assert.match(f.status(), /Avbrutet/);
+});
+
+test("pasting into an unrelated input never reuses a previously selected cell", async () => {
+  const f = fixture(dates);
+  f.doc.listeners.pointerdown({ target: f.row.children[1] });
+  const unrelated = new Input(f.doc);
+  f.doc.body.append(unrelated);
+  await f.paste(payload([1, 2, 3, 0, 0]), unrelated);
+  assert.equal(f.writes.length, 0);
+  assert.match(f.status(), /Enkelklicka/);
+});
+
+test("re-activation never installs duplicate paste handlers and cleanup removes them", () => {
+  const f = fixture(dates);
+  const handler = f.doc.listeners.paste;
+  vm.runInNewContext(source, { window: f.window });
+  assert.equal(f.doc.listeners.paste, handler);
+  f.window.__tidskompassenHypergeneV1.cleanup();
+  assert.equal(f.doc.listeners.paste, undefined);
+});
