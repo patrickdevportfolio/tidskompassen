@@ -42,6 +42,8 @@ Under **Projekt och korrigeringar** går det att radera den valda månaden utan 
 
 Under **Historik → Installera bokmärke för Hypergene** finns ett självständigt bookmarklet. Dra länken till bokmärkesfältet, eller kopiera bokmärkeskoden till ett nytt bokmärkes URL. Ingen extension, extern kodhämtning eller installation krävs i Hypergene.
 
+Hjälpen är märkt **V4** i instruktionerna, bokmärkesnamnet och aktiveringsrutan. Öka V-numret vid varje uppdatering av hjälpen, både i `src/lib/hypergene-bookmarklet.ts` och i `public/hypergene-helper.js`. URL-generatorn vägrar skapa ett bokmärke om versionerna skiljer sig. Befintliga bokmärken behöver ersättas efter en uppdatering. Startfel visas i en dialog, och aktiveringsrutan placeras i tabellens helskärmselement om ett sådant är aktivt.
+
 1. Kopiera projektets vecka i Tidskompassen.
 2. Välj projekt, aktivitet och vecka i Hypergene och aktivera bokmärket där.
 3. Enkelklicka på veckans första synliga vardagscell i rätt aktivitetsrad. Klistra in en gång.

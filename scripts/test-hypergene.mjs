@@ -8,6 +8,9 @@ const source = fs.readFileSync("public/hypergene-helper.js", "utf8");
 const clipboardModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/lib/hypergene-clipboard.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: clipboardModule.exports });
 const { hypergeneClipboardText } = clipboardModule.exports;
+const bookmarkletModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/lib/hypergene-bookmarklet.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: bookmarkletModule.exports });
+const { hypergeneBookmarkletUrl, HYPERGENE_HELPER_VERSION } = bookmarkletModule.exports;
 
 // A small grid fixture reproduces the photographed row/column attributes and
 // Enter -> editor -> Enter -> next-row behavior without requiring Hypergene access.
@@ -25,7 +28,7 @@ class Element {
   }
   setAttribute(key, value) { this.attrs[key] = value; }
   getAttribute(key) { return this.attrs[key] ?? null; }
-  append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+  append(...children) { for (const child of children) { if (child.parentElement) child.parentElement.children = child.parentElement.children.filter((item) => item !== child); child.parentElement = this; this.children.push(child); } }
   remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this); }
   contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   matches(selector) {
@@ -125,6 +128,26 @@ function fixture(dates, { rejectEditor = false, rejectArrows = false } = {}) {
 
 const dates = ["2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22", "2026-10-23"];
 const payload = (values, weekDates = dates, month = "2026-10") => hypergeneClipboardText("Designsystem", month, weekDates.map((date, i) => ({ date, hours: values[i] })));
+
+test("installed bookmarklet uses the displayed V-number and reports startup errors", () => {
+  assert.equal(HYPERGENE_HELPER_VERSION, "V4");
+  assert.doesNotThrow(() => new vm.Script(decodeURIComponent(hypergeneBookmarkletUrl(source).slice("javascript:".length))));
+  assert.throws(() => hypergeneBookmarkletUrl(source.replace('const version = "V4";', 'const version = "V3";')), /Fel version/);
+  const errors = [];
+  const code = decodeURIComponent(hypergeneBookmarkletUrl('(function () { const version = "V4"; throw new Error("Kunde inte läsa tabellen"); }());').slice("javascript:".length));
+  const result = vm.runInNewContext(code, { alert: (message) => errors.push(message) });
+  assert.equal(result, undefined);
+  assert.match(errors[0], /Hypergene V4 kunde inte starta: Kunde inte läsa tabellen/);
+});
+
+test("activation panel moves into a fullscreen grid so it remains visible", () => {
+  const f = fixture(dates);
+  f.doc.fullscreenElement = f.grid;
+  f.window.__tidskompassenHypergeneV1.show("Hjälpen är på");
+  const panel = f.grid.children.find((element) => element.getAttribute("role") === "status");
+  assert.ok(panel);
+  assert.match(panel.children[0].textContent, /V4/);
+});
 
 test("one paste fills only nonempty days on the original activity row", async () => {
   const f = fixture(dates);

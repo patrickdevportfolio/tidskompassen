@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const slot = "__tidskompassenHypergeneV1";
-  const version = "1.2.0";
+  const version = "V4";
   const prefix = "TIDSKOMPASSEN-HYPERGENE/1\n";
   if (window[slot] && window[slot].version === version) { window[slot].show("Hjälpen är redan på. Välj första vardagscellen och klistra in veckan."); return; }
   if (window[slot]) window[slot].cleanup();
@@ -15,6 +15,7 @@
   const visible = (element) => element && element.isConnected && element.getClientRects().length > 0;
 
   function show(text) {
+    const host = document.fullscreenElement || document.querySelector?.("dialog[open]") || document.body;
     if (!panel || !panel.isConnected) {
       panel = document.createElement("div");
       panel.setAttribute("role", "status");
@@ -29,8 +30,8 @@
       close.style.cssText = "border:1px solid #65d39a;border-radius:6px;padding:6px 10px;background:#203c2d;color:#b7efcd;cursor:pointer;";
       close.onclick = cleanup;
       panel.append(title, message, close);
-      document.body.append(panel);
     }
+    if (panel.parentElement !== host) host.append(panel);
     message.textContent = text;
   }
 
@@ -234,6 +235,7 @@
   }
 
   window[slot] = { version, show, cleanup };
-  attach(document);
   show("Hjälpen är på. Välj rätt projekt och vecka, enkelklicka på första synliga vardagscellen i aktivitetsraden och klistra in. Hjälpen klickar aldrig Spara.");
+  try { attach(document); }
+  catch (error) { cleanup(); throw error; }
 }());
