@@ -1,8 +1,10 @@
 (function () {
   "use strict";
   const slot = "__tidskompassenHypergeneV1";
+  const version = "1.1.0";
   const prefix = "TIDSKOMPASSEN-HYPERGENE/1\n";
-  if (window[slot]) { window[slot].show("Hjälpen är redan på. Välj första vardagscellen och klistra in veckan."); return; }
+  if (window[slot] && window[slot].version === version) { window[slot].show("Hjälpen är redan på. Välj första vardagscellen och klistra in veckan."); return; }
+  if (window[slot]) window[slot].cleanup();
   let busy = false;
   let cancelled = false;
   let selectedCell = null;
@@ -19,7 +21,7 @@
       panel.setAttribute("aria-live", "polite");
       panel.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:410px;padding:18px;background:#142019;color:#edf4ee;border:1px solid #65d39a;border-radius:12px;box-shadow:0 8px 32px #0006;font:14px/1.5 system-ui,sans-serif;white-space:normal;text-align:left;";
       const title = document.createElement("strong");
-      title.textContent = "Tidskompassen → Hypergene";
+      title.textContent = "Tidskompassen → Hypergene · " + version;
       message = document.createElement("p");
       message.style.cssText = "margin:8px 0 12px;";
       const close = document.createElement("button");
@@ -106,12 +108,19 @@
       if (!column) throw new Error("Kunde inte identifiera dagskolumnen.");
       plan.push({ ...day, column, index });
     });
-    return { grid, rowId, plan };
+    return { grid, rowId, row, rowParent: row.parentElement, plan };
   }
 
   function liveCell(context, column) {
-    const row = Array.from(context.grid.querySelectorAll('.b-grid-row[role="row"]')).find((element) => element.getAttribute("data-id") === context.rowId);
-    return row && Array.from(row.querySelectorAll('.b-grid-cell[role="gridcell"]')).find((element) => element.getAttribute("data-column") === column);
+    // Frozen and scrolling sections can render separate rows with the same data-id.
+    // Search for the requested column across all matching rows, not just the first.
+    const rows = Array.from(context.grid.querySelectorAll('.b-grid-row[role="row"]')).filter((element) => element.getAttribute("data-id") === context.rowId);
+    const cells = rows.flatMap((row) => Array.from(row.querySelectorAll('.b-grid-cell[role="gridcell"]')).filter((element) => element.getAttribute("data-column") === column && visible(element)));
+    const original = cells.find((element) => element.closest('.b-grid-row[role="row"]') === context.row);
+    if (original) return original;
+    const sameSection = cells.filter((element) => element.closest('.b-grid-row[role="row"]').parentElement === context.rowParent);
+    if (sameSection.length === 1) return sameSection[0];
+    return cells.length === 1 ? cells[0] : null;
   }
 
   function key(target, name) {
@@ -139,8 +148,8 @@
   }
 
   async function fill(context, item) {
-    let cell = liveCell(context, item.column);
-    if (!visible(cell)) throw new Error("Dagens cell är inte längre synlig. Inmatningen har stoppats.");
+    let cell = await waitFor(() => liveCell(context, item.column), 800);
+    if (!cell) throw new Error("Kunde inte hitta en entydig synlig timcell på den valda aktivitetsraden. Markera första vardagen igen och klistra in.");
     cell.scrollIntoView({ block: "nearest", inline: "nearest" });
     cell.focus();
     cell.click();
@@ -212,7 +221,7 @@
     }
   }
 
-  window[slot] = { show, cleanup };
+  window[slot] = { version, show, cleanup };
   attach(document);
   show("Hjälpen är på. Välj rätt projekt och vecka, enkelklicka på första synliga vardagscellen i aktivitetsraden och klistra in. Hjälpen klickar aldrig Spara.");
 }());

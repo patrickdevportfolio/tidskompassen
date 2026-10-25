@@ -41,6 +41,7 @@ export function HypergeneBookmarklet() {
       </div> : <p role="status">{error || "Förbereder bokmärket…"}</p>}
       {code && error && <p role="alert" className="text-amber-200">{error}</p>}
       <p>Alternativt: skapa ett vanligt bokmärke, välj Redigera och klistra in bokmärkeskoden i adressfältet för bokmärket.</p>
+      <p>Har du redan ett äldre bokmärke? Ersätt det med länken här. Bokmärken innehåller en kopia av hjälpen och uppdateras inte automatiskt.</p>
       <ol className="list-decimal space-y-2 pl-5">
         <li>Klicka på <strong>Kopiera veckan</strong> vid rätt projekt här.</li>
         <li>Öppna Hypergene och välj rätt projekt, aktivitet och vecka.</li>

@@ -40,7 +40,7 @@ class Element {
   closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }
   get textContent() { return this._text + this.children.map((child) => child.textContent).join(""); }
   set textContent(value) { this._text = value; this.children = []; }
-  getClientRects() { return this.isConnected ? [{}] : []; }
+  getClientRects() { return this.isConnected && !this.hidden ? [{}] : []; }
   scrollIntoView() {}
   focus() { this.ownerDocument.activeElement = this; }
   click() { this.focus(); }
@@ -135,6 +135,32 @@ test("one paste fills only nonempty days on the original activity row", async ()
   assert.equal(f.keys.filter((key) => key === "ArrowUp").length, 2);
   assert.equal(f.keys.filter((key) => key === "ArrowRight").length, 4);
   assert.match(f.status(), /Klart: 3/);
+});
+
+test("a frozen row with the same data-id cannot hide the selected scrolling row", async () => {
+  const f = fixture(dates);
+  const frozen = new Element(f.doc, "div", { class: "b-grid-row", role: "row", "data-id": "activity-1" });
+  const label = new Element(f.doc, "div", { class: "b-grid-cell", role: "gridcell", "data-column": "name" });
+  label.textContent = "Designsystem";
+  frozen.append(label);
+  frozen.parentElement = f.grid;
+  f.grid.children.unshift(frozen);
+  await f.paste(payload([2, 0, 3, 0, 0]));
+  assert.deepEqual(f.writes.map((item) => item.hours), ["2", "3"]);
+  assert.match(f.status(), /Klart: 2/);
+});
+
+test("a hidden duplicate grid row cannot hide the selected visible cell", async () => {
+  const f = fixture(dates);
+  const hiddenRow = new Element(f.doc, "div", { class: "b-grid-row", role: "row", "data-id": "activity-1" });
+  const hiddenCell = new Element(f.doc, "div", { class: "b-grid-cell b-number-cell", role: "gridcell", "data-column": "day-0" });
+  hiddenCell.hidden = true;
+  hiddenRow.append(hiddenCell);
+  hiddenRow.parentElement = f.grid;
+  f.grid.children.unshift(hiddenRow);
+  await f.paste(payload([1.5, 0, 0, 0, 0]));
+  assert.deepEqual(f.writes.map((item) => item.hours), ["1,5"]);
+  assert.match(f.status(), /Klart: 1/);
 });
 
 test("month boundary: first visible Thursday maps to Thursday and September is excluded", async () => {
