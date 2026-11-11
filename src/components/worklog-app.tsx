@@ -85,6 +85,36 @@ function groupEntriesByDay(entries: WorkEntry[]) {
   return [...grouped.entries()] as DayGroup[];
 }
 
+function standupDateRange(today: string) {
+  const date = new Date(`${today}T00:00:00Z`);
+  const weekday = date.getUTCDay();
+  if (weekday !== 1) {
+    date.setUTCDate(date.getUTCDate() - 1);
+    return [date.toISOString().slice(0, 10)];
+  }
+  date.setUTCDate(date.getUTCDate() - 7);
+  return Array.from({ length: 5 }, (_, index) => {
+    const day = new Date(date);
+    day.setUTCDate(date.getUTCDate() + index);
+    return day.toISOString().slice(0, 10);
+  });
+}
+
+function standupText(today: string, days: DayGroup[], projects: Project[]) {
+  const monday = new Date(`${today}T00:00:00Z`).getUTCDay() === 1;
+  const heading = monday
+    ? `Förra veckan · ${isoWeek(standupDateRange(today)[0]).label}`
+    : `Igår · ${dayLabel(standupDateRange(today)[0])}`;
+  const details = days.map(([date, entries]) => {
+    const rows = entries.map((entry) => {
+      const project = projects.find((item) => item.id === entry.projectId)?.name || entry.projectId;
+      return `• ${round(entry.hours)} h · ${project}: ${entry.description}`;
+    }).join("\n");
+    return monday ? `${dayLabel(date)}\n${rows}` : rows;
+  }).join("\n\n");
+  return `Standup · ${dayLabel(today)}\n${heading}\n\n${details}`;
+}
+
 function weekKeysInMonth(value: string) {
   const [year, month] = value.split("-").map(Number);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -198,6 +228,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   const [remoteReady, setRemoteReady] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [reportPromptOpen, setReportPromptOpen] = useState(false);
+  const [standupCopied, setStandupCopied] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
@@ -240,6 +271,10 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     return groupEntriesByDay(entries.filter((entry) => visibleWeekKeys.has(isoWeek(entry.date).key)));
   }, [entries, selectedMonth]);
   const today = todayIso();
+  const standupDays = useMemo(() => {
+    const dates = new Set(standupDateRange(today));
+    return groupEntriesByDay(entries.filter((entry) => dates.has(entry.date))).sort(([a], [b]) => a.localeCompare(b));
+  }, [entries, today]);
   const todayHours = entries.filter((entry) => entry.date === today).reduce((sum, entry) => sum + entry.hours, 0);
   const incompleteWeekdays = useMemo(() => {
     if (selectedMonth !== monthKey()) return [];
@@ -572,6 +607,11 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
                 </div>
               </div>
             </section>
+
+            {standupDays.length > 0 && <section className="mt-5 rounded-[1.5rem] border border-[#34443a] bg-[#18221d] p-5 shadow-sm sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-sm font-medium text-[#65d39a]">Inför standup</p><h2 className="mt-1 text-xl font-semibold">{new Date(`${today}T00:00:00Z`).getUTCDay() === 1 ? "Förra veckan" : "Gårdagens arbete"}</h2></div><button onClick={async () => { try { await navigator.clipboard.writeText(standupText(today, standupDays, projects)); setStandupCopied(true); window.setTimeout(() => setStandupCopied(false), 1800); } catch { setNotice("Kunde inte kopiera standupssammanfattningen. Tillåt urklipp i webbläsaren och försök igen."); } }} className="focus-ring inline-flex items-center gap-2 rounded-xl border border-[#4a5e50] px-3 py-2 text-sm font-semibold text-[#65d39a] hover:bg-[#26372c]">{standupCopied ? <Check size={15} /> : <Copy size={15} />}{standupCopied ? "Kopierad" : "Kopiera till standup"}</button></div>
+              <div className="mt-4 space-y-3">{standupDays.map(([date, dayEntries]) => <div key={date} className="rounded-xl bg-white/[.04] px-4 py-3">{new Date(`${today}T00:00:00Z`).getUTCDay() === 1 && <p className="mb-2 text-xs font-semibold capitalize text-[#aab8ae]">{dayLabel(date)} · {isoWeek(date).label}</p>}<ul className="space-y-1.5">{dayEntries.map((entry) => <li key={entry.id} className="text-sm leading-6 text-[#dce5de]"><span className="font-semibold text-white">{round(entry.hours)} h</span><span className="text-[#84948a]"> · </span><span className="font-medium">{projects.find((project) => project.id === entry.projectId)?.name || entry.projectId}</span><span className="text-[#aab8ae]"> — {entry.description}</span></li>)}</ul></div>)}</div>
+            </section>}
 
             <section className="mt-5">
               {selectedMonth === monthKey() && <div className="rounded-[1.5rem] border border-[#dfe7dc] bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><div><p className="text-sm text-[#66746d]">Att rapportera</p><h2 className="mt-1 text-xl font-semibold">Ej färdigrapporterade vardagar</h2></div><CalendarDays className="text-[#65d39a]" size={20} /></div>{incompleteWeekdays.length === 0 ? <p className="mt-4 text-sm text-[#65d39a]">Alla vardagar hittills är rapporterade till 100 %.</p> : <div className="mt-4 flex flex-wrap gap-2">{incompleteWeekdays.map((item) => <span key={item.date} className="rounded-lg bg-[#f7f9f5] px-2.5 py-1.5 text-xs text-[#66746d]">{dayLabel(item.date)} · {isoWeek(item.date).label} · <strong className={item.hours > 0 ? "text-amber-300" : "text-[#aab8ae]"}>{item.percent} % rapporterat</strong></span>)}</div>}</div>}
