@@ -4,7 +4,7 @@ import { z } from "zod";
 export const runtime = "nodejs";
 
 const requestSchema = z.object({
-  kind: z.enum(["summary", "run-explanation"]),
+  kind: z.enum(["summary", "run-explanation", "standup"]),
   month: z.string().trim().min(1).max(100),
   runShareOfMonth: z.number().finite().nonnegative().optional(),
   runOverLimit: z.boolean().optional(),
@@ -25,13 +25,16 @@ export async function POST(request: Request) {
     const body = requestSchema.parse(await request.json());
     const client = new OpenAI({ apiKey });
     const isRunExplanation = body.kind === "run-explanation";
+    const isStandup = body.kind === "standup";
     const response = await client.responses.create({
       model: process.env.AI_MODEL || "gpt-4o-mini",
       store: false,
-      instructions: isRunExplanation
+      instructions: isStandup
+        ? "Skriv en kort redogörelse för daglig standup på svenska, högst 3 korta meningar och 45 ord. Sammanfatta konkret vad personen arbetade med utifrån tidsposterna så att texten går att säga högt. Hitta inte på resultat, status, beslut eller hinder som inte framgår."
+        : isRunExplanation
         ? "Skriv en mycket kort, professionell svensk förklaring till en chef (2–3 meningar). Sammanfatta Release och Lifecycle management sakligt. Hitta inte på något och nämn endast sådant som finns i posterna."
       : `Skriv en mycket kort, professionell svensk månadssammanfattning till en chef (3–5 meningar, högst 80 ord). Nämn de viktigaste arbetsområdena och fördelningen i stora drag. Hitta inte på resultat eller detaljer som saknas.${body.runOverLimit ? " Run har överstigit " + (body.runLimit ?? 19) + " % av månadens planerade tid (nu cirka " + Math.round(body.runShareOfMonth || 0) + " %). Lägg därför till en kort, saklig förklaring och rekommendera att kommande tid läggs i andra relevanta projekt." : ""}`,
-      input: `Månad: ${body.month}\nRun-andel av planerad månad: ${Math.round(body.runShareOfMonth || 0)} %\n\nTidsposter:\n${body.entries.map((entry) => `${entry.date} | ${entry.project} | ${entry.hours} h | ${entry.description}`).join("\n")}`,
+      input: `Period: ${body.month}\n${isStandup ? "" : `Run-andel av planerad månad: ${Math.round(body.runShareOfMonth || 0)} %\n`}\nTidsposter:\n${body.entries.map((entry) => `${entry.date} | ${entry.project} | ${entry.hours} h | ${entry.description}`).join("\n")}`,
     });
 
     const text = response.output_text.trim();

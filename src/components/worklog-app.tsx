@@ -100,21 +100,6 @@ function standupDateRange(today: string) {
   });
 }
 
-function standupText(today: string, days: DayGroup[], projects: Project[]) {
-  const monday = new Date(`${today}T00:00:00Z`).getUTCDay() === 1;
-  const heading = monday
-    ? `Förra veckan · ${isoWeek(standupDateRange(today)[0]).label}`
-    : `Igår · ${dayLabel(standupDateRange(today)[0])}`;
-  const details = days.map(([date, entries]) => {
-    const rows = entries.map((entry) => {
-      const project = projects.find((item) => item.id === entry.projectId)?.name || entry.projectId;
-      return `• ${round(entry.hours)} h · ${project}: ${entry.description}`;
-    }).join("\n");
-    return monday ? `${dayLabel(date)}\n${rows}` : rows;
-  }).join("\n\n");
-  return `Standup · ${dayLabel(today)}\n${heading}\n\n${details}`;
-}
-
 function weekKeysInMonth(value: string) {
   const [year, month] = value.split("-").map(Number);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -229,6 +214,7 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
   const [dataLoading, setDataLoading] = useState(true);
   const [reportPromptOpen, setReportPromptOpen] = useState(false);
   const [standupCopied, setStandupCopied] = useState(false);
+  const [standupSummary, setStandupSummary] = useState<{ key: string; text: string } | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
@@ -275,6 +261,8 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     const dates = new Set(standupDateRange(today));
     return groupEntriesByDay(entries.filter((entry) => dates.has(entry.date))).sort(([a], [b]) => a.localeCompare(b));
   }, [entries, today]);
+  const standupKey = JSON.stringify(standupDays);
+  const currentStandupSummary = standupSummary?.key === standupKey ? standupSummary.text : null;
   const todayHours = entries.filter((entry) => entry.date === today).reduce((sum, entry) => sum + entry.hours, 0);
   const incompleteWeekdays = useMemo(() => {
     if (selectedMonth !== monthKey()) return [];
@@ -553,6 +541,23 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
     finally { setBusy(false); }
   }
 
+  async function generateStandup() {
+    const source = standupDays.flatMap(([, dayEntries]) => dayEntries);
+    if (!source.length) return;
+      setBusy(true); setNotice(""); setStandupSummary(null);
+    try {
+      const monday = new Date(`${today}T00:00:00Z`).getUTCDay() === 1;
+      const period = monday ? `Förra veckan, ${isoWeek(standupDateRange(today)[0]).label}` : `Igår, ${dayLabel(standupDateRange(today)[0])}`;
+      const response = await fetch("/api/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        kind: "standup", month: period, entries: source.map((entry) => ({ ...entry, project: projects.find((project) => project.id === entry.projectId)?.name || entry.projectId })),
+      }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setStandupSummary({ key: standupKey, text: data.text });
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Kunde inte generera standup-redogörelsen."); }
+    finally { setBusy(false); }
+  }
+
   if (!loaded) return <div className="min-h-screen grid place-items-center text-[#66746d]">Öppnar din arbetsyta…</div>;
 
   return (
@@ -608,9 +613,9 @@ export function WorklogApp({ developmentMode = false }: { developmentMode?: bool
               </div>
             </section>
 
-            {standupDays.length > 0 && <section className="mt-5 rounded-[1.5rem] border border-[#34443a] bg-[#18221d] p-5 shadow-sm sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-sm font-medium text-[#65d39a]">Inför standup</p><h2 className="mt-1 text-xl font-semibold">{new Date(`${today}T00:00:00Z`).getUTCDay() === 1 ? "Förra veckan" : "Gårdagens arbete"}</h2></div><button onClick={async () => { try { await navigator.clipboard.writeText(standupText(today, standupDays, projects)); setStandupCopied(true); window.setTimeout(() => setStandupCopied(false), 1800); } catch { setNotice("Kunde inte kopiera standupssammanfattningen. Tillåt urklipp i webbläsaren och försök igen."); } }} className="focus-ring inline-flex items-center gap-2 rounded-xl border border-[#4a5e50] px-3 py-2 text-sm font-semibold text-[#65d39a] hover:bg-[#26372c]">{standupCopied ? <Check size={15} /> : <Copy size={15} />}{standupCopied ? "Kopierad" : "Kopiera till standup"}</button></div>
-              <div className="mt-4 space-y-3">{standupDays.map(([date, dayEntries]) => <div key={date} className="rounded-xl bg-white/[.04] px-4 py-3">{new Date(`${today}T00:00:00Z`).getUTCDay() === 1 && <p className="mb-2 text-xs font-semibold capitalize text-[#aab8ae]">{dayLabel(date)} · {isoWeek(date).label}</p>}<ul className="space-y-1.5">{dayEntries.map((entry) => <li key={entry.id} className="text-sm leading-6 text-[#dce5de]"><span className="font-semibold text-white">{round(entry.hours)} h</span><span className="text-[#84948a]"> · </span><span className="font-medium">{projects.find((project) => project.id === entry.projectId)?.name || entry.projectId}</span><span className="text-[#aab8ae]"> — {entry.description}</span></li>)}</ul></div>)}</div>
+            {standupDays.length > 0 && <section className="mt-5 rounded-[1.5rem] border border-[#364b70] bg-[#141d2b] p-5 shadow-sm sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="flex items-center gap-2 text-sm font-semibold text-[#9abaff]"><Sparkles size={16} /> AI · INFÖR STANDUP</p><h2 className="mt-1 text-xl font-semibold">{new Date(`${today}T00:00:00Z`).getUTCDay() === 1 ? "Förra veckan" : "Gårdagens arbete"}</h2><p className="mt-1 text-sm text-[#aab8c8]">Skapa en kort redogörelse utifrån dina loggade poster.</p></div><button onClick={generateStandup} disabled={busy} className="focus-ring inline-flex items-center gap-2 rounded-xl bg-[#7ca8ff] px-3 py-2 text-sm font-semibold text-[#111a29] hover:bg-[#a0c0ff] disabled:cursor-wait disabled:opacity-60"><Sparkles size={15} />{busy ? "AI sammanfattar…" : currentStandupSummary ? "Generera igen" : "Generera standup-redogörelse"}</button></div>
+              {currentStandupSummary && <div className="mt-4 rounded-xl border border-[#364b70] bg-[#1b2739] p-4"><p className="whitespace-pre-line text-sm leading-6 text-[#e4ecfa]">{currentStandupSummary}</p><button onClick={async () => { try { await navigator.clipboard.writeText(currentStandupSummary); setStandupCopied(true); window.setTimeout(() => setStandupCopied(false), 1800); } catch { setNotice("Kunde inte kopiera standup-redogörelsen. Tillåt urklipp i webbläsaren och försök igen."); } }} className="focus-ring mt-3 inline-flex items-center gap-2 text-sm font-semibold text-[#9abaff]">{standupCopied ? <Check size={15} /> : <Copy size={15} />}{standupCopied ? "Kopierad" : "Kopiera redogörelsen"}</button></div>}
             </section>}
 
             <section className="mt-5">
